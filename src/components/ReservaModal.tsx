@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Calendar, CheckCircle2, Clock, MapPin, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { CheckCircle2, MapPin, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   Cancha,
@@ -14,6 +14,16 @@ import {
   crearReservaCloud,
   obtenerDisponibilidadCanchaCloud,
 } from '../services/firebaseApi.ts';
+import {
+  formatearFechaAmigable,
+  formatearRango12,
+  obtenerDiaSemanaDesdeISO,
+  obtenerFechaLocalISO,
+} from '../utils/horarios.ts';
+import {
+  HorarioClienteSelector,
+  type SlotSeleccionado,
+} from './HorarioClienteSelector.tsx';
 
 interface ReservaModalProps {
   canchaInicial: Cancha | null;
@@ -45,62 +55,91 @@ export function ReservaModal({
   onRequiereLogin,
   onReservaExitosa,
 }: ReservaModalProps) {
-  const hoy = new Date().toISOString().slice(0, 10);
-  const [fecha, setFecha] = useState(fechaInicial || hoy);
+  const hoy = useMemo(() => obtenerFechaLocalISO(0), []);
+  const fechaBase = fechaInicial || hoy;
   const [canchaDetalle, setCanchaDetalle] = useState<Cancha | null>(canchaInicial);
-  const [horarioSeleccionado, setHorarioSeleccionado] = useState<Horario | null>(null);
+  const [horariosSemana, setHorariosSemana] = useState<Horario[]>([]);
+  const [ocupadosSemana, setOcupadosSemana] = useState<
+    Array<{ fecha: string; horarioId: EntityId }>
+  >([]);
+  const [seleccionados, setSeleccionados] = useState<SlotSeleccionado[]>([]);
   const [metodoPago, setMetodoPago] = useState<MetodoPago>('Yape');
   const [referencia, setReferencia] = useState('');
   const [cargandoHorarios, setCargandoHorarios] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
-  const [reservaConfirmada, setReservaConfirmada] = useState<Reserva | null>(null);
+  const [reservasConfirmadas, setReservasConfirmadas] = useState<Reserva[]>([]);
   const [imagenFallida, setImagenFallida] = useState(false);
 
   useEffect(() => {
     if (!canchaInicial) return;
-    setFecha(fechaInicial || hoy);
     setCanchaDetalle(canchaInicial);
-    setHorarioSeleccionado(null);
-    setReservaConfirmada(null);
+    setHorariosSemana(canchaInicial.horarios);
+    setOcupadosSemana([]);
+    setSeleccionados([]);
+    setReservasConfirmadas([]);
     setError('');
     setImagenFallida(false);
-  }, [canchaInicial, fechaInicial, hoy]);
+  }, [canchaInicial]);
 
   useEffect(() => {
     if (!canchaInicial) return;
     let cancelado = false;
     setCargandoHorarios(true);
     setError('');
+
     const consulta =
       typeof canchaInicial.id === 'number'
-        ? obtenerDisponibilidadCancha(canchaInicial.id, fecha)
-        : obtenerDisponibilidadCanchaCloud(String(canchaInicial.id), fecha);
+        ? obtenerDisponibilidadCancha(canchaInicial.id, fechaBase)
+        : obtenerDisponibilidadCanchaCloud(String(canchaInicial.id), fechaBase);
 
     consulta
       .then((res) => {
-        if (!cancelado) {
-          setCanchaDetalle(res.cancha);
-          setHorarioSeleccionado((actual) => {
-            if (actual) {
-              const actualizado = res.cancha.horarios.find(
-                (h) => h.id === actual.id && h.estaDisponible(),
-              );
-              if (actualizado) return actualizado;
-            }
-            if (horarioPreseleccionadoId && fecha === (fechaInicial || hoy)) {
-              const pre = res.cancha.horarios.find(
-                (h) => h.id === horarioPreseleccionadoId && h.estaDisponible(),
-              );
-              return pre || null;
-            }
-            return null;
+        if (cancelado) return;
+        setCanchaDetalle(res.cancha);
+        const semana =
+          res.horariosSemana.length > 0 ? res.horariosSemana : res.cancha.horarios;
+        setHorariosSemana(semana);
+        setOcupadosSemana(res.ocupadosSemana);
+
+        const ocupadosSet = new Set(
+          res.ocupadosSemana.map((o) => `${o.fecha}|${o.horarioId}`),
+        );
+
+        setSeleccionados((prev) => {
+          // Mantener seleccionados que sigan libres
+          const vigentes = prev.filter((item) => {
+            const h = semana.find((x) => x.id === item.horario.id);
+            return Boolean(h && h.disponible && !ocupadosSet.has(`${item.fecha}|${h.id}`));
           });
-        }
+          if (vigentes.length > 0) return vigentes;
+
+          // Si vino con un horario preseleccionado desde la tarjeta, marcarlo
+          if (horarioPreseleccionadoId) {
+            const pre = res.cancha.horarios.find(
+              (h) =>
+                h.id === horarioPreseleccionadoId &&
+                h.estaDisponible() &&
+                !ocupadosSet.has(`${fechaBase}|${h.id}`),
+            );
+            if (pre) {
+              return [
+                {
+                  fecha: fechaBase,
+                  diaNombre: obtenerDiaSemanaDesdeISO(fechaBase),
+                  horario: pre,
+                },
+              ];
+            }
+          }
+          return [];
+        });
       })
       .catch((err) => {
         if (!cancelado) {
-          setError(err instanceof Error ? err.message : 'No se pudo consultar la disponibilidad.');
+          setError(
+            err instanceof Error ? err.message : 'No se pudo consultar la disponibilidad.',
+          );
         }
       })
       .finally(() => {
@@ -110,9 +149,28 @@ export function ReservaModal({
     return () => {
       cancelado = true;
     };
-  }, [canchaInicial, fecha, fechaInicial, horarioPreseleccionadoId, hoy, refreshSignal]);
+  }, [canchaInicial, fechaBase, horarioPreseleccionadoId, refreshSignal]);
 
   if (!canchaInicial || !canchaDetalle) return null;
+
+  function manejarToggleSeleccion(slot: SlotSeleccionado) {
+    setError('');
+    setSeleccionados((prev) => {
+      const existe = prev.some(
+        (item) => item.fecha === slot.fecha && item.horario.id === slot.horario.id,
+      );
+      if (existe) {
+        return prev.filter(
+          (item) => !(item.fecha === slot.fecha && item.horario.id === slot.horario.id),
+        );
+      }
+      return [...prev, slot].sort(
+        (a, b) =>
+          a.fecha.localeCompare(b.fecha) ||
+          a.horario.horaInicio.localeCompare(b.horario.horaInicio),
+      );
+    });
+  }
 
   async function manejarConfirmar(e: FormEvent) {
     e.preventDefault();
@@ -121,49 +179,67 @@ export function ReservaModal({
       onRequiereLogin();
       return;
     }
-    if (!horarioSeleccionado) {
-      setError('Elige un horario disponible para separar la cancha.');
+    if (seleccionados.length === 0) {
+      setError('Toca al menos una hora libre del cuadro para reservar.');
       return;
     }
 
     setEnviando(true);
     setError('');
+    const creadas: Reserva[] = [];
+
     try {
-      let nueva: Reserva;
-      if (authToken && typeof usuario.id === 'number') {
-        if (typeof canchaDetalle.id !== 'number' || typeof horarioSeleccionado.id !== 'number') {
-          throw new Error(
-            'Esta cancha aún se está sincronizando con tu sesión. Ciérrala y vuelve a abrirla.',
-          );
+      for (const item of seleccionados) {
+        let nueva: Reserva;
+        if (authToken && typeof usuario.id === 'number') {
+          if (typeof canchaDetalle.id !== 'number' || typeof item.horario.id !== 'number') {
+            throw new Error(
+              'Esta cancha aún se está sincronizando con tu sesión. Ciérrala y vuelve a abrirla.',
+            );
+          }
+          nueva = await crearReserva(authToken, {
+            canchaId: canchaDetalle.id,
+            horarioId: item.horario.id,
+            fecha: item.fecha,
+            metodoPago,
+            referencia,
+          });
+        } else {
+          nueva = await crearReservaCloud(usuario, {
+            cancha: canchaDetalle,
+            horario: item.horario,
+            fecha: item.fecha,
+            metodoPago,
+            referencia,
+          });
         }
-        nueva = await crearReserva(authToken, {
-          canchaId: canchaDetalle.id,
-          horarioId: horarioSeleccionado.id,
-          fecha,
-          metodoPago,
-          referencia,
-        });
-      } else {
-        nueva = await crearReservaCloud(usuario, {
-          cancha: canchaDetalle,
-          horario: horarioSeleccionado,
-          fecha,
-          metodoPago,
-          referencia,
-        });
+        creadas.push(nueva);
       }
-      setReservaConfirmada(nueva);
-      onReservaExitosa(`Reserva ${nueva.codigoReserva} registrada en ${canchaDetalle.nombre}.`);
+
+      setReservasConfirmadas(creadas);
+      const resumenMsg =
+        creadas.length === 1
+          ? `Reserva ${creadas[0].codigoReserva} registrada en ${canchaDetalle.nombre}.`
+          : `${creadas.length} horas reservadas en ${canchaDetalle.nombre}.`;
+      onReservaExitosa(resumenMsg);
     } catch (err) {
+      if (creadas.length > 0) {
+        setReservasConfirmadas(creadas);
+        onReservaExitosa(
+          `Se registraron ${creadas.length} hora(s), pero ocurrió un inconveniente con una hora adicional.`,
+        );
+      }
       setError(err instanceof Error ? err.message : 'No se pudo registrar la reserva.');
     } finally {
       setEnviando(false);
     }
   }
 
+  const totalPagar = canchaDetalle.precioHora * seleccionados.length;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-3 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-reserva-titulo"
@@ -172,9 +248,10 @@ export function ReservaModal({
         initial={{ opacity: 0, y: 12, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-        className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-stone-200 bg-white shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl"
       >
-        <div className="relative h-48 w-full overflow-hidden bg-stone-900">
+        {/* Cabecera visual */}
+        <div className="relative h-40 w-full shrink-0 overflow-hidden bg-stone-900 sm:h-44">
           {!imagenFallida && canchaDetalle.imagenUrl ? (
             <img
               src={canchaDetalle.imagenUrl}
@@ -201,54 +278,64 @@ export function ReservaModal({
             <p className="text-xs font-medium text-emerald-200">
               {canchaDetalle.ciudad} · {canchaDetalle.distrito} · {canchaDetalle.tipoFutbol}
             </p>
-            <h2 id="modal-reserva-titulo" className="mt-1 font-display text-2xl font-bold">
+            <h2 id="modal-reserva-titulo" className="mt-0.5 font-display text-2xl font-bold">
               {canchaDetalle.nombre}
             </h2>
           </div>
         </div>
 
-        <div className="p-6">
-          {reservaConfirmada ? (
+        {/* Contenido desplazable */}
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+          {reservasConfirmadas.length > 0 ? (
             <div className="space-y-5">
               <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                 <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-700" />
                 <div>
                   <h3 className="font-display text-lg font-bold text-emerald-950">
-                    ¡Listo, cancha separada!
+                    {reservasConfirmadas.length === 1
+                      ? '¡Listo, cancha separada!'
+                      : `¡Listo, ${reservasConfirmadas.length} horas separadas!`}
                   </h3>
                   <p className="mt-1 text-sm text-emerald-900">
-                    Muestra este código en la entrada del complejo antes de empezar el partido.
+                    Muestra tu código en la entrada del complejo antes de empezar el partido.
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm">
-                <div>
-                  <span className="text-xs text-stone-500">Código de Reserva</span>
-                  <p className="mt-0.5 font-mono text-base font-bold text-stone-950 tabular-nums">
-                    {reservaConfirmada.codigoReserva}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-xs text-stone-500">Estado</span>
-                  <p className="mt-0.5 font-semibold text-emerald-700 capitalize">
-                    {reservaConfirmada.estado}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-xs text-stone-500">Fecha y Hora</span>
-                  <p className="mt-0.5 font-mono font-medium text-stone-900 tabular-nums">
-                    {reservaConfirmada.fecha} · {reservaConfirmada.horaInicio} -{' '}
-                    {reservaConfirmada.horaFin}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-xs text-stone-500">Pago ({reservaConfirmada.pago?.metodo})</span>
-                  <p className="mt-0.5 font-mono font-semibold text-stone-900 tabular-nums">
-                    S/ {reservaConfirmada.montoTotal.toFixed(2)} ·{' '}
-                    <span className="font-sans capitalize">{reservaConfirmada.pago?.estado}</span>
-                  </p>
-                </div>
+              <div className="space-y-3">
+                {reservasConfirmadas.map((res) => (
+                  <div
+                    key={res.id}
+                    className="grid grid-cols-2 gap-3 rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm sm:grid-cols-4"
+                  >
+                    <div>
+                      <span className="text-xs text-stone-500">Código</span>
+                      <p className="mt-0.5 font-mono font-bold text-stone-950 tabular-nums">
+                        {res.codigoReserva}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-xs text-stone-500">Día</span>
+                      <p className="mt-0.5 font-medium text-stone-900">
+                        {formatearFechaAmigable(res.fecha)}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-xs text-stone-500">Hora</span>
+                      <p className="mt-0.5 font-mono text-xs font-semibold text-stone-900 tabular-nums">
+                        {formatearRango12(res.horaInicio, res.horaFin)}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-xs text-stone-500">
+                        Pago ({res.pago?.metodo})
+                      </span>
+                      <p className="mt-0.5 font-mono font-semibold text-emerald-800 tabular-nums">
+                        S/ {res.montoTotal.toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
               </div>
 
               <div className="flex justify-end">
@@ -262,10 +349,10 @@ export function ReservaModal({
               </div>
             </div>
           ) : (
-            <form onSubmit={manejarConfirmar} className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4 text-sm">
+            <form id="form-reserva-semanal" onSubmit={manejarConfirmar} className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3.5 text-sm">
                 <div className="flex items-center gap-2 text-stone-600">
-                  <MapPin className="h-4 w-4 text-stone-400" />
+                  <MapPin className="h-4 w-4 shrink-0 text-stone-400" />
                   <span>{canchaDetalle.direccion}</span>
                 </div>
                 <div className="font-mono text-lg font-bold text-stone-950 tabular-nums">
@@ -274,84 +361,32 @@ export function ReservaModal({
                 </div>
               </div>
 
-              <p className="text-sm leading-relaxed text-stone-600">{canchaDetalle.descripcion}</p>
+              <HorarioClienteSelector
+                fechaReferencia={fechaBase}
+                horariosSemana={horariosSemana}
+                ocupadosSemana={ocupadosSemana}
+                seleccionados={seleccionados}
+                cargando={cargandoHorarios}
+                onToggleSeleccion={manejarToggleSeleccion}
+              />
 
-              <div>
-                <label
-                  htmlFor="reserva-fecha"
-                  className="flex items-center gap-2 text-xs font-semibold text-stone-700"
-                >
-                  <Calendar className="h-4 w-4 text-emerald-700" />
-                  ¿Qué día juegan?
-                </label>
-                <input
-                  id="reserva-fecha"
-                  type="date"
-                  min={hoy}
-                  value={fecha}
-                  onChange={(e) => setFecha(e.target.value)}
-                  className="mt-2 w-full max-w-xs rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 focus:border-emerald-700 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-xs font-semibold text-stone-700">
-                    <Clock className="h-4 w-4 text-emerald-700" />
-                    Escoge tu hora
-                  </span>
-                  {cargandoHorarios && (
-                    <span className="text-xs text-stone-500">Revisando horarios...</span>
-                  )}
+              {seleccionados.length > 0 && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs text-emerald-950">
+                  <span className="font-bold">Horas seleccionadas: </span>
+                  {seleccionados
+                    .map(
+                      (s) =>
+                        `${s.diaNombre} (${formatearRango12(s.horario.horaInicio, s.horario.horaFin)})`,
+                    )
+                    .join(' · ')}
                 </div>
-
-                {canchaDetalle.horarios.length === 0 ? (
-                  <p className="mt-2 text-sm text-stone-500">
-                    El dueño aún no ha cargado horarios para esta cancha.
-                  </p>
-                ) : (
-                  <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                    {canchaDetalle.horarios.map((horario) => {
-                      const disponible = horario.estaDisponible();
-                      const seleccionado = horarioSeleccionado?.id === horario.id;
-                      return (
-                        <button
-                          key={horario.id}
-                          type="button"
-                          disabled={!disponible}
-                          onClick={() => setHorarioSeleccionado(horario)}
-                          className={`flex flex-col items-start rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                            !disponible
-                              ? 'cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400'
-                              : seleccionado
-                                ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
-                                : 'border-stone-200 bg-white text-stone-800 hover:border-emerald-600'
-                          }`}
-                        >
-                          <span className="font-mono text-sm font-semibold tabular-nums">
-                            {horario.getRangoTexto()}
-                          </span>
-                          <span className="mt-0.5 text-xs">
-                            {!horario.disponible
-                              ? 'Cerrado'
-                              : horario.ocupadoEnFecha
-                                ? 'Ya reservado'
-                                : seleccionado
-                                  ? 'Elegido'
-                                  : 'Libre'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              )}
 
               <div>
                 <span className="block text-xs font-semibold text-stone-700">
                   ¿Cómo prefieres pagar?
                 </span>
-                <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {METODOS_PAGO.map((m) => (
                     <button
                       key={m.id}
@@ -394,36 +429,38 @@ export function ReservaModal({
                   {error}
                 </div>
               )}
-
-              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-stone-200 pt-4">
-                <div>
-                  <span className="block text-xs text-stone-500">Total por 1 hora</span>
-                  <span className="font-mono text-xl font-bold text-stone-950 tabular-nums">
-                    S/ {canchaDetalle.precioHora.toFixed(2)}
-                  </span>
-                </div>
-
-                {usuario ? (
-                  <button
-                    type="submit"
-                    disabled={enviando || !horarioSeleccionado}
-                    className="rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
-                  >
-                    {enviando ? 'Separando...' : 'Separar Cancha'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onRequiereLogin}
-                    className="rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-stone-800"
-                  >
-                    Entrar para Reservar
-                  </button>
-                )}
-              </div>
             </form>
           )}
         </div>
+
+        {/* Barra inferior fija estilo resumen del horario */}
+        {reservasConfirmadas.length === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-stone-200 bg-white px-5 py-3.5 sm:px-6">
+            <div className="font-mono text-sm font-semibold text-stone-900 tabular-nums sm:text-base">
+              {seleccionados.length} hora(s) · Total:{' '}
+              <span className="font-bold text-stone-950">S/ {totalPagar.toFixed(2)}</span>
+            </div>
+
+            {usuario ? (
+              <button
+                type="submit"
+                form="form-reserva-semanal"
+                disabled={enviando || seleccionados.length === 0}
+                className="rounded-xl bg-emerald-700 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-600"
+              >
+                {enviando ? 'Separando...' : 'Reservar'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onRequiereLogin}
+                className="rounded-xl bg-stone-900 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-stone-800"
+              >
+                Entrar para Reservar
+              </button>
+            )}
+          </div>
+        )}
       </motion.div>
     </div>
   );

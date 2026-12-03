@@ -25,6 +25,7 @@ import {
   actualizarCancha,
   actualizarEstadoReservaDueno,
   agregarHorarioDueno,
+  agregarHorariosLoteDueno,
   alternarDisponibilidadHorario,
   aprobarReservaPorCodigoDueno,
   eliminarCancha,
@@ -36,12 +37,14 @@ import {
   actualizarCanchaCloud,
   actualizarEstadoReservaDuenoCloud,
   agregarHorarioCloud,
+  agregarHorariosLoteCloud,
   alternarDisponibilidadHorarioCloud,
   aprobarReservaPorCodigoCloud,
   eliminarCanchaCloud,
   eliminarHorarioCloud,
   registrarCanchaCloud,
 } from '../services/firebaseApi.ts';
+import { HorarioSemanalEditor } from './HorarioSemanalEditor.tsx';
 
 interface PanelDuenoViewProps {
   usuario: UsuarioConcreto | null;
@@ -75,32 +78,7 @@ const IMAGENES_CANCHAS = [
   },
 ];
 
-const DIAS_SEMANA = [
-  'Todos los días',
-  'Lunes',
-  'Martes',
-  'Miércoles',
-  'Jueves',
-  'Viernes',
-  'Sábado',
-  'Domingo',
-];
 
-function agruparHorariosPorDia(horarios: Horario[]): Array<{ dia: string; items: Horario[] }> {
-  const mapa = new Map<string, Horario[]>();
-  for (const dia of DIAS_SEMANA) {
-    mapa.set(dia, []);
-  }
-  for (const h of horarios) {
-    const clave = DIAS_SEMANA.includes(h.diaSemana) ? h.diaSemana : 'Todos los días';
-    const lista = mapa.get(clave) || [];
-    lista.push(h);
-    mapa.set(clave, lista);
-  }
-  return Array.from(mapa.entries())
-    .filter(([, items]) => items.length > 0)
-    .map(([dia, items]) => ({ dia, items }));
-}
 
 async function comprimirImagenAWebDataUrl(archivo: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -183,10 +161,7 @@ export function PanelDuenoView({
   const [errorForm, setErrorForm] = useState('');
   const [guardando, setGuardando] = useState(false);
 
-  const [nuevoHorarioCanchaId, setNuevoHorarioCanchaId] = useState<EntityId | null>(null);
-  const [diaSeleccionado, setDiaSeleccionado] = useState('Lunes');
-  const [horaInicio, setHoraInicio] = useState('17:00');
-  const [horaFin, setHoraFin] = useState('18:00');
+
 
   const [editPrecioId, setEditPrecioId] = useState<EntityId | null>(null);
   const [editPrecioValor, setEditPrecioValor] = useState('');
@@ -321,30 +296,60 @@ export function PanelDuenoView({
     }
   }
 
-  async function manejarAgregarHorario(canchaId: EntityId) {
+  async function manejarAgregarTurnoUnico(payload: {
+    canchaId: EntityId;
+    diaSemana: string;
+    horaInicio: string;
+    horaFin: string;
+  }) {
     if (!usuario) return;
     setErrorForm('');
-    try {
-      if (usarApiLocal && authToken && typeof canchaId === 'number') {
-        await agregarHorarioDueno(authToken, {
-          canchaId,
-          diaSemana: diaSeleccionado,
-          horaInicio,
-          horaFin,
-        });
-      } else {
-        await agregarHorarioCloud(String(usuario.id), {
-          canchaId: String(canchaId),
-          diaSemana: diaSeleccionado,
-          horaInicio,
-          horaFin,
-        });
-      }
-      setNuevoHorarioCanchaId(null);
-      await onRecargar();
-    } catch (err) {
-      setErrorForm(err instanceof Error ? err.message : 'Error al agregar horario.');
+    if (usarApiLocal && authToken && typeof payload.canchaId === 'number') {
+      await agregarHorarioDueno(authToken, {
+        canchaId: payload.canchaId,
+        diaSemana: payload.diaSemana,
+        horaInicio: payload.horaInicio,
+        horaFin: payload.horaFin,
+      });
+    } else {
+      await agregarHorarioCloud(String(usuario.id), {
+        canchaId: String(payload.canchaId),
+        diaSemana: payload.diaSemana,
+        horaInicio: payload.horaInicio,
+        horaFin: payload.horaFin,
+      });
     }
+    await onRecargar();
+  }
+
+  async function manejarAgregarJornadaLote(payload: {
+    canchaId: EntityId;
+    dias: string[];
+    horaApertura: string;
+    horaCierre: string;
+  }) {
+    if (!usuario) return;
+    setErrorForm('');
+    if (usarApiLocal && authToken && typeof payload.canchaId === 'number') {
+      const res = await agregarHorariosLoteDueno(authToken, {
+        canchaId: payload.canchaId,
+        dias: payload.dias,
+        horaApertura: payload.horaApertura,
+        horaCierre: payload.horaCierre,
+      });
+      await onRecargar();
+      return res;
+    }
+    const canchaActual = canchas.find((c) => c.id === payload.canchaId);
+    const res = await agregarHorariosLoteCloud(String(usuario.id), {
+      canchaId: String(payload.canchaId),
+      dias: payload.dias,
+      horaApertura: payload.horaApertura,
+      horaCierre: payload.horaCierre,
+      horariosExistentes: canchaActual?.horarios || [],
+    });
+    await onRecargar();
+    return res;
   }
 
   async function manejarAlternarHorario(horario: Horario) {
@@ -1283,247 +1288,119 @@ export function PanelDuenoView({
           </div>
         ) : (
           <div className="space-y-5">
-            {canchas.map((cancha) => {
-              const gruposPorDia = agruparHorariosPorDia(cancha.horarios);
-              return (
-                <div
-                  key={cancha.id}
-                  className="rounded-xl border border-stone-200 bg-white p-5 space-y-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="flex items-start gap-4">
-                      {cancha.imagenUrl && (
-                        <img
-                          src={cancha.imagenUrl}
-                          alt={cancha.nombre}
-                          referrerPolicy="no-referrer"
-                          className="hidden h-20 w-28 shrink-0 rounded-lg border border-stone-200 object-cover sm:block"
-                        />
-                      )}
-                      <div>
-                        <p className="text-xs font-medium text-stone-500">
-                          {cancha.ciudad} · {cancha.distrito} · {cancha.tipoFutbol}
-                        </p>
-                        <h3 className="mt-0.5 font-display text-lg font-bold text-stone-950">
-                          {cancha.nombre}
-                        </h3>
-                        <p className="text-xs text-stone-500">{cancha.direccion}</p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {editPrecioId === cancha.id ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            value={editPrecioValor}
-                            onChange={(e) => setEditPrecioValor(e.target.value)}
-                            className="w-24 rounded-md border border-stone-300 px-2 py-1 font-mono text-sm"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => manejarGuardarPrecio(cancha.id)}
-                            className="rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white"
-                          >
-                            Guardar
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditPrecioId(cancha.id);
-                            setEditPrecioValor(String(cancha.precioHora));
-                          }}
-                          className="rounded-md border border-stone-200 px-3 py-1.5 font-mono text-sm font-semibold text-stone-900 hover:border-stone-300 tabular-nums"
-                        >
-                          S/ {cancha.precioHora.toFixed(2)} / h · Editar
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={cancha.estado !== 'activa' && !puedePublicar}
-                        onClick={() => manejarEstadoCancha(cancha)}
-                        title={
-                          cancha.estado !== 'activa' && !puedePublicar
-                            ? 'Necesitas la insignia de verificación del administrador para activar'
-                            : undefined
-                        }
-                        className={`rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
-                          cancha.estado === 'activa'
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                            : 'border-stone-300 bg-stone-100 text-stone-700'
-                        }`}
-                      >
-                        {cancha.estado === 'activa' ? 'Activa' : 'Inactiva'}
-                      </button>
-
-                      {confirmEliminarCanchaId === cancha.id ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => manejarEliminarCancha(cancha.id)}
-                            className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-                          >
-                            Confirmar borrado
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmEliminarCanchaId(null)}
-                            className="rounded-md border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmEliminarCanchaId(cancha.id)}
-                          className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
-                        >
-                          Eliminar
-                        </button>
-                      )}
+            {canchas.map((cancha) => (
+              <div
+                key={cancha.id}
+                className="rounded-xl border border-stone-200 bg-white p-5 space-y-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex items-start gap-4">
+                    {cancha.imagenUrl && (
+                      <img
+                        src={cancha.imagenUrl}
+                        alt={cancha.nombre}
+                        referrerPolicy="no-referrer"
+                        className="hidden h-20 w-28 shrink-0 rounded-lg border border-stone-200 object-cover sm:block"
+                      />
+                    )}
+                    <div>
+                      <p className="text-xs font-medium text-stone-500">
+                        {cancha.ciudad} · {cancha.distrito} · {cancha.tipoFutbol}
+                      </p>
+                      <h3 className="mt-0.5 font-display text-lg font-bold text-stone-950">
+                        {cancha.nombre}
+                      </h3>
+                      <p className="text-xs text-stone-500">{cancha.direccion}</p>
                     </div>
                   </div>
 
-                  {/* Gestión de Horarios por Día */}
-                  <div className="border-t border-stone-100 pt-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-semibold text-stone-800">
-                          Horarios organizados por día de la semana
-                        </span>
-                        <span className="ml-2 text-xs text-stone-500">
-                          (Haz clic en una hora para cambiar entre Libre / Bloqueado)
-                        </span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {editPrecioId === cancha.id ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          value={editPrecioValor}
+                          onChange={(e) => setEditPrecioValor(e.target.value)}
+                          className="w-24 rounded-md border border-stone-300 px-2 py-1 font-mono text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => manejarGuardarPrecio(cancha.id)}
+                          className="rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white"
+                        >
+                          Guardar
+                        </button>
                       </div>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() =>
-                          setNuevoHorarioCanchaId(
-                            nuevoHorarioCanchaId === cancha.id ? null : cancha.id,
-                          )
-                        }
-                        className="rounded-md border border-emerald-700/30 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        onClick={() => {
+                          setEditPrecioId(cancha.id);
+                          setEditPrecioValor(String(cancha.precioHora));
+                        }}
+                        className="rounded-md border border-stone-200 px-3 py-1.5 font-mono text-sm font-semibold text-stone-900 hover:border-stone-300 tabular-nums"
                       >
-                        + Agregar horario por día
+                        S/ {cancha.precioHora.toFixed(2)} / h · Editar
                       </button>
-                    </div>
-
-                    {nuevoHorarioCanchaId === cancha.id && (
-                      <div className="mt-3 space-y-3 rounded-lg border border-stone-200 bg-stone-50 p-4">
-                        <div>
-                          <span className="block text-xs font-semibold text-stone-700">
-                            1. Elige el día de la semana
-                          </span>
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {DIAS_SEMANA.map((dia) => (
-                              <button
-                                key={dia}
-                                type="button"
-                                onClick={() => setDiaSeleccionado(dia)}
-                                className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                                  diaSeleccionado === dia
-                                    ? 'border-emerald-700 bg-emerald-700 text-white'
-                                    : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-100'
-                                }`}
-                              >
-                                {dia}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-end gap-3">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-stone-600">
-                              Hora inicio
-                            </label>
-                            <input
-                              type="time"
-                              value={horaInicio}
-                              onChange={(e) => setHoraInicio(e.target.value)}
-                              className="mt-1 rounded-md border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-stone-600">
-                              Hora fin
-                            </label>
-                            <input
-                              type="time"
-                              value={horaFin}
-                              onChange={(e) => setHoraFin(e.target.value)}
-                              className="mt-1 rounded-md border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => manejarAgregarHorario(cancha.id)}
-                            className="rounded-md bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                          >
-                            Guardar en {diaSeleccionado}
-                          </button>
-                        </div>
-                      </div>
                     )}
 
-                    {/* Tabla / Agrupación visual por días */}
-                    <div className="mt-4 divide-y divide-stone-100 rounded-lg border border-stone-200 bg-stone-50/50">
-                      {gruposPorDia.map(({ dia, items }) => (
-                        <div
-                          key={dia}
-                          className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:gap-4"
+                    <button
+                      type="button"
+                      disabled={cancha.estado !== 'activa' && !puedePublicar}
+                      onClick={() => manejarEstadoCancha(cancha)}
+                      title={
+                        cancha.estado !== 'activa' && !puedePublicar
+                          ? 'Necesitas la insignia de verificación del administrador para activar'
+                          : undefined
+                      }
+                      className={`rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                        cancha.estado === 'activa'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-stone-300 bg-stone-100 text-stone-700'
+                      }`}
+                    >
+                      {cancha.estado === 'activa' ? 'Activa' : 'Inactiva'}
+                    </button>
+
+                    {confirmEliminarCanchaId === cancha.id ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => manejarEliminarCancha(cancha.id)}
+                          className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
                         >
-                          <div className="w-32 shrink-0 text-xs font-bold text-stone-800">
-                            {dia}
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            {items.map((h) => (
-                              <div
-                                key={h.id}
-                                className={`inline-flex items-center overflow-hidden rounded-md border font-mono text-xs font-medium tabular-nums ${
-                                  h.disponible
-                                    ? 'border-emerald-300 bg-white text-emerald-950'
-                                    : 'border-stone-200 bg-stone-100 text-stone-500'
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => manejarAlternarHorario(h)}
-                                  className="flex items-center gap-2 px-2.5 py-1.5 transition-colors hover:bg-stone-50"
-                                >
-                                  <span className={!h.disponible ? 'line-through' : ''}>
-                                    {h.getRangoTexto()}
-                                  </span>
-                                  <span
-                                    className={`font-sans text-[10px] font-semibold ${
-                                      h.disponible ? 'text-emerald-700' : 'text-stone-400'
-                                    }`}
-                                  >
-                                    {h.disponible ? 'Libre' : 'Cerrado'}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  title="Eliminar bloque horario"
-                                  onClick={() => manejarEliminarHorario(h.id)}
-                                  className="border-l border-stone-200 px-2 py-1.5 text-stone-400 hover:bg-red-50 hover:text-red-700"
-                                >
-                                  ×
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                          Confirmar borrado
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmEliminarCanchaId(null)}
+                          className="rounded-md border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmEliminarCanchaId(cancha.id)}
+                        className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                      >
+                        Eliminar
+                      </button>
+                    )}
                   </div>
                 </div>
-              );
-            })}
+
+                <HorarioSemanalEditor
+                  canchaId={cancha.id}
+                  horarios={cancha.horarios}
+                  onAgregarTurnoUnico={manejarAgregarTurnoUnico}
+                  onAgregarJornadaLote={manejarAgregarJornadaLote}
+                  onAlternarHorario={manejarAlternarHorario}
+                  onEliminarHorario={manejarEliminarHorario}
+                />
+              </div>
+            ))}
           </div>
         )}
       </section>

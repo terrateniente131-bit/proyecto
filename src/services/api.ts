@@ -1,11 +1,14 @@
 import {
   Cancha,
+  Horario,
   Reserva,
   crearInstanciaUsuario,
   type CanchaProps,
+  type EntityId,
   type EstadoCancha,
   type EstadoReserva,
   type EstadoUsuario,
+  type HorarioProps,
   type MetodoPago,
   type ReservaProps,
   type RolUsuario,
@@ -195,11 +198,22 @@ export async function listarCanchasPublicas(filtros?: {
 export async function obtenerDisponibilidadCancha(
   canchaId: number,
   fecha: string,
-): Promise<{ fecha: string; cancha: Cancha }> {
-  const data = await requestJson<{ fecha: string; cancha: CanchaProps }>(
-    `/api/canchas/${canchaId}/disponibilidad?fecha=${encodeURIComponent(fecha)}`,
-  );
-  return { fecha: data.fecha, cancha: new Cancha(data.cancha) };
+): Promise<{
+  fecha: string;
+  cancha: Cancha;
+  horariosSemana: Horario[];
+  ocupadosSemana: Array<{ fecha: string; horarioId: EntityId }>;
+}> {
+  const data = await requestJson<{
+    fecha: string;
+    cancha: CanchaProps;
+    horariosSemana?: HorarioProps[];
+    ocupadosSemana?: Array<{ fecha: string; horarioId: EntityId }>;
+  }>(`/api/canchas/${canchaId}/disponibilidad?fecha=${encodeURIComponent(fecha)}`);
+  const cancha = new Cancha(data.cancha);
+  const horariosSemana = (data.horariosSemana || []).map((h) => new Horario(h));
+  const ocupadosSemana = data.ocupadosSemana || [];
+  return { fecha: data.fecha, cancha, horariosSemana, ocupadosSemana };
 }
 
 export async function crearReserva(
@@ -283,6 +297,17 @@ export async function agregarHorarioDueno(
 ): Promise<void> {
   await requestJson(
     '/api/dueno/horarios',
+    { method: 'POST', body: JSON.stringify(payload) },
+    token,
+  );
+}
+
+export async function agregarHorariosLoteDueno(
+  token: string,
+  payload: { canchaId: number; dias: string[]; horaApertura: string; horaCierre: string },
+): Promise<{ ok: boolean; agregados: number; reactivados: number }> {
+  return requestJson(
+    '/api/dueno/horarios/lote',
     { method: 'POST', body: JSON.stringify(payload) },
     token,
   );

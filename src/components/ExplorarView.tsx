@@ -2,6 +2,14 @@ import { useState } from 'react';
 import { ArrowLeft, BadgeCheck, Calendar, Clock, MapPin, Search } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Cancha, Horario, Reserva, type TipoFutbol, type UsuarioConcreto } from '../models/index.ts';
+import {
+  agruparPorFranja,
+  formatearFechaAmigable,
+  formatearHoraCompacta12,
+  formatearRango12,
+  obtenerFechaLocalISO,
+  obtenerResumenJornada,
+} from '../utils/horarios.ts';
 
 interface ExplorarViewProps {
   usuario: UsuarioConcreto | null;
@@ -42,9 +50,7 @@ const TIPOS_FUTBOL: Array<'Todos' | TipoFutbol> = [
 ];
 
 function sumarDiasISO(dias: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + dias);
-  return d.toISOString().slice(0, 10);
+  return obtenerFechaLocalISO(dias);
 }
 
 function CanchaImagen({ src, alt }: { src: string; alt: string }) {
@@ -603,42 +609,75 @@ export function ExplorarView({
                           {cancha.listaServicios().join(' · ')}
                         </p>
 
-                        {/* Horarios interactivos directos en la tarjeta */}
-                        <div className="mt-4 border-t border-stone-100 pt-3.5">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold text-stone-700">
-                              Horarios para el {fecha}
-                            </span>
-                            <span className="font-medium text-emerald-700 tabular-nums">
-                              {disponibles.length} libres
-                            </span>
-                          </div>
+                        {/* Horario amigable agrupado por Mañana / Tarde / Noche */}
+                        <div className="mt-4 border-t border-stone-100 pt-3.5 space-y-2.5">
+                          {(() => {
+                            const resumen = obtenerResumenJornada(cancha.horarios);
+                            const franjas = agruparPorFranja(cancha.horarios);
+                            return (
+                              <>
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <div>
+                                    <span className="font-semibold text-stone-800">
+                                      {formatearFechaAmigable(fecha)}
+                                    </span>
+                                    {resumen && (
+                                      <span className="ml-2 font-mono text-[11px] text-stone-500 tabular-nums">
+                                        {resumen}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="font-semibold text-emerald-700 tabular-nums">
+                                    {disponibles.length}{' '}
+                                    {disponibles.length === 1 ? 'hora libre' : 'horas libres'}
+                                  </span>
+                                </div>
 
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {cancha.horarios.slice(0, 6).map((h) => {
-                              const libre = h.estaDisponible();
-                              return (
-                                <button
-                                  key={h.id}
-                                  type="button"
-                                  disabled={!libre}
-                                  onClick={() => onSeleccionarCancha(cancha, h)}
-                                  title={
-                                    libre
-                                      ? `Separar ${h.getRangoTexto()}`
-                                      : 'Horario ocupado o cerrado'
-                                  }
-                                  className={`rounded-md border px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors ${
-                                    libre
-                                      ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:border-emerald-700 hover:bg-emerald-700 hover:text-white'
-                                      : 'cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400 line-through'
-                                  }`}
-                                >
-                                  {h.horaInicio}
-                                </button>
-                              );
-                            })}
-                          </div>
+                                {cancha.horarios.length === 0 ? (
+                                  <p className="text-xs text-stone-500">
+                                    Sin turnos habilitados para este día.
+                                  </p>
+                                ) : (
+                                  <div className="space-y-2">
+                                    {franjas.map(({ franja, items }) => (
+                                      <div key={franja} className="space-y-1">
+                                        <span className="block text-[11px] font-semibold text-stone-500">
+                                          {franja}
+                                        </span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {items.map((h) => {
+                                            const libre = h.estaDisponible();
+                                            return (
+                                              <button
+                                                key={h.id}
+                                                type="button"
+                                                disabled={!libre}
+                                                onClick={() => onSeleccionarCancha(cancha, h)}
+                                                title={
+                                                  libre
+                                                    ? `Separar ${formatearRango12(h.horaInicio, h.horaFin)}`
+                                                    : !h.disponible
+                                                      ? 'Cerrado'
+                                                      : 'Ya reservado'
+                                                }
+                                                className={`rounded-md border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                                                  libre
+                                                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:border-emerald-700 hover:bg-emerald-700 hover:text-white'
+                                                    : 'cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400 line-through'
+                                                }`}
+                                              >
+                                                {formatearHoraCompacta12(h.horaInicio)}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
 

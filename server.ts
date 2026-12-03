@@ -1139,14 +1139,29 @@ app.get('/api/canchas', (req, res) => {
 
   const ocupadosSet = new Set(ocupadosRows.map((o) => o.horario_id));
 
-  const horariosPorCancha = new Map<number, HorarioRow[]>();
+  const horariosPorCanchaMap = new Map<number, Map<string, HorarioRow>>();
   for (const h of horariosAll) {
     if (h.dia_semana !== 'Todos los días' && h.dia_semana !== diaConsulta) {
       continue;
     }
-    const lista = horariosPorCancha.get(h.cancha_id) || [];
-    lista.push(h);
-    horariosPorCancha.set(h.cancha_id, lista);
+    let mapCancha = horariosPorCanchaMap.get(h.cancha_id);
+    if (!mapCancha) {
+      mapCancha = new Map<string, HorarioRow>();
+      horariosPorCanchaMap.set(h.cancha_id, mapCancha);
+    }
+    const claveHora = `${h.hora_inicio}|${h.hora_fin}`;
+    const previo = mapCancha.get(claveHora);
+    if (!previo || (previo.dia_semana === 'Todos los días' && h.dia_semana === diaConsulta)) {
+      mapCancha.set(claveHora, h);
+    }
+  }
+
+  const horariosPorCancha = new Map<number, HorarioRow[]>();
+  for (const [cId, mapCancha] of horariosPorCanchaMap.entries()) {
+    horariosPorCancha.set(
+      cId,
+      Array.from(mapCancha.values()).sort((a, b) => a.hora_inicio.localeCompare(b.hora_inicio)),
+    );
   }
 
   let canchas = rows.map((r) => {
@@ -1228,11 +1243,21 @@ app.get('/api/canchas/:id/disponibilidad', (req, res) => {
   }
 
   const diaConsulta = obtenerDiaSemanaDesdeFecha(fecha);
-  const horariosRows = (
-    db
-      .prepare('SELECT * FROM horarios WHERE cancha_id = ? ORDER BY hora_inicio ASC')
-      .all(canchaId) as HorarioRow[]
-  ).filter((h) => h.dia_semana === 'Todos los días' || h.dia_semana === diaConsulta);
+  const horariosCompletosRows = db
+    .prepare('SELECT * FROM horarios WHERE cancha_id = ? ORDER BY hora_inicio ASC')
+    .all(canchaId) as HorarioRow[];
+  const horariosPorHoraMap = new Map<string, HorarioRow>();
+  for (const h of horariosCompletosRows) {
+    if (h.dia_semana !== 'Todos los días' && h.dia_semana !== diaConsulta) continue;
+    const clave = `${h.hora_inicio}|${h.hora_fin}`;
+    const previo = horariosPorHoraMap.get(clave);
+    if (!previo || (previo.dia_semana === 'Todos los días' && h.dia_semana === diaConsulta)) {
+      horariosPorHoraMap.set(clave, h);
+    }
+  }
+  const horariosRows = Array.from(horariosPorHoraMap.values()).sort((a, b) =>
+    a.hora_inicio.localeCompare(b.hora_inicio),
+  );
 
   const ocupadosRows = db
     .prepare(
@@ -1269,7 +1294,31 @@ app.get('/api/canchas/:id/disponibilidad', (req, res) => {
     })),
   });
 
-  res.json({ fecha, cancha: cancha.toJSON() });
+  const hoyLocal = new Date().toISOString().slice(0, 10);
+  const fechaBaseSemana = fecha < hoyLocal ? fecha : hoyLocal;
+  const ocupadosSemanaRows = db
+    .prepare(
+      `SELECT fecha, horario_id FROM reservas
+       WHERE cancha_id = ? AND fecha >= ? AND estado IN ('confirmada', 'pendiente', 'completada')`,
+    )
+    .all(canchaId, fechaBaseSemana) as Array<{ fecha: string; horario_id: number }>;
+
+  const ocupadosSemana = ocupadosSemanaRows.map((o) => ({
+    fecha: o.fecha,
+    horarioId: o.horario_id,
+  }));
+
+  const horariosSemana = horariosCompletosRows.map((h) => ({
+    id: h.id,
+    canchaId: h.cancha_id,
+    diaSemana: h.dia_semana,
+    horaInicio: h.hora_inicio,
+    horaFin: h.hora_fin,
+    disponible: Boolean(h.disponible),
+    ocupadoEnFecha: ocupadosSet.has(h.id),
+  }));
+
+  res.json({ fecha, cancha: cancha.toJSON(), horariosSemana, ocupadosSemana });
 });
 
 // --- Rutas de Reservas (Cliente) ---
@@ -1804,6 +1853,112 @@ app.post('/api/dueno/horarios', requireAuth, requireRoles('dueno', 'admin'), (re
       disponible: Boolean(nuevo.disponible),
     },
   });
+});
+
+app.post('/api/dueno/horarios/lote', requireAuth, requireRoles('dueno', 'admin'), (req: AuthRequest, res) => {
+  const { canchaId, dias, horaApertura, horaCierre } = req.body as {
+    canchaId?: number;
+    dias?: string[];
+    horaApertura?: string;
+    horaCierre?: string;
+  };
+
+  const DIAS_VALIDOS = new Set([
+    'Todos los días',
+    'Lunes',
+    'Martes',
+    'Miércoles',
+    'Jueves',
+    'Viernes',
+    'Sábado',
+    'Domingo',
+  ]);
+  const HORA_HHMM = /^\d{2}:\d{2}$/;
+
+  const cancha = db.prepare('SELECT id, dueno_id FROM canchas WHERE id = ?').get(Number(canchaId)) as
+    | { id: number; dueno_id: number }
+    | undefined;
+
+  if (!cancha) {
+    res.status(404).json({ error: 'Cancha no encontrada.' });
+    return;
+  }
+  if (cancha.dueno_id !== req.usuario!.id && req.usuario!.rol !== 'admin') {
+    res.status(403).json({ error: 'No autorizado.' });
+    return;
+  }
+
+  const diasLimpios = Array.isArray(dias)
+    ? Array.from(new Set(dias.map((d) => String(d).trim()).filter((d) => DIAS_VALIDOS.has(d))))
+    : [];
+  if (diasLimpios.length === 0) {
+    res.status(400).json({ error: 'Selecciona al menos un día de la semana.' });
+    return;
+  }
+
+  if (
+    typeof horaApertura !== 'string' ||
+    typeof horaCierre !== 'string' ||
+    !HORA_HHMM.test(horaApertura) ||
+    !HORA_HHMM.test(horaCierre) ||
+    horaApertura >= horaCierre
+  ) {
+    res.status(400).json({ error: 'El horario de cierre debe ser posterior al de apertura.' });
+    return;
+  }
+
+  const hIni = Number(horaApertura.split(':')[0]);
+  const hFin = Number(horaCierre.split(':')[0]);
+  if (!Number.isInteger(hIni) || !Number.isInteger(hFin) || hIni < 0 || hFin > 23 || hIni >= hFin) {
+    res.status(400).json({ error: 'Selecciona horas en punto válidas entre 00:00 y 23:00.' });
+    return;
+  }
+
+  const bloques: Array<{ horaInicio: string; horaFin: string }> = [];
+  for (let h = hIni; h < hFin; h += 1) {
+    bloques.push({
+      horaInicio: `${String(h).padStart(2, '0')}:00`,
+      horaFin: `${String(h + 1).padStart(2, '0')}:00`,
+    });
+  }
+
+  const outcome = db.transaction(() => {
+    const existentes = db
+      .prepare('SELECT id, dia_semana, hora_inicio, hora_fin, disponible FROM horarios WHERE cancha_id = ?')
+      .all(cancha.id) as HorarioRow[];
+
+    const existenteMap = new Map<string, HorarioRow>();
+    for (const row of existentes) {
+      existenteMap.set(`${row.dia_semana}|${row.hora_inicio}|${row.hora_fin}`, row);
+    }
+
+    const insertStmt = db.prepare(
+      'INSERT INTO horarios (cancha_id, dia_semana, hora_inicio, hora_fin, disponible) VALUES (?, ?, ?, ?, 1)',
+    );
+    const reactivateStmt = db.prepare('UPDATE horarios SET disponible = 1 WHERE id = ?');
+
+    let agregados = 0;
+    let reactivados = 0;
+
+    for (const dia of diasLimpios) {
+      for (const b of bloques) {
+        const key = `${dia}|${b.horaInicio}|${b.horaFin}`;
+        const prev = existenteMap.get(key);
+        if (!prev) {
+          insertStmt.run(cancha.id, dia, b.horaInicio, b.horaFin);
+          agregados += 1;
+        } else if (!prev.disponible) {
+          reactivateStmt.run(prev.id);
+          reactivados += 1;
+        }
+      }
+    }
+
+    return { agregados, reactivados };
+  })();
+
+  emitirCatalogoActualizado();
+  res.status(201).json({ ok: true, ...outcome });
 });
 
 app.patch('/api/dueno/horarios/:id', requireAuth, requireRoles('dueno', 'admin'), (req: AuthRequest, res) => {

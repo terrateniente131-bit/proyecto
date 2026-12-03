@@ -265,20 +265,32 @@ export function suscribirCatalogoPublico(
 
   function emitir() {
     if (!listoCanchas || !listoHorarios || !listoLocks) return;
-    const horariosPorCancha = new Map<string, Horario[]>();
+    const horariosPorCanchaMap = new Map<string, Map<string, Horario>>();
     for (const hItem of horariosDocs) {
       const dia = String(hItem.data.diaSemana || 'Todos los días');
       if (dia !== 'Todos los días' && dia !== diaConsulta) {
         continue;
       }
       const cId = String(hItem.data.canchaId || '');
-      const lista = horariosPorCancha.get(cId) || [];
-      lista.push(docAHorario(hItem.id, hItem.data, ocupadosSet));
-      horariosPorCancha.set(cId, lista);
+      let mapCancha = horariosPorCanchaMap.get(cId);
+      if (!mapCancha) {
+        mapCancha = new Map<string, Horario>();
+        horariosPorCanchaMap.set(cId, mapCancha);
+      }
+      const horario = docAHorario(hItem.id, hItem.data, ocupadosSet);
+      const claveHora = `${horario.horaInicio}|${horario.horaFin}`;
+      const previo = mapCancha.get(claveHora);
+      if (!previo || (previo.diaSemana === 'Todos los días' && horario.diaSemana === diaConsulta)) {
+        mapCancha.set(claveHora, horario);
+      }
     }
 
-    for (const [, lista] of horariosPorCancha.entries()) {
-      lista.sort((a, b) => a.horaInicio.localeCompare(b.horaInicio));
+    const horariosPorCancha = new Map<string, Horario[]>();
+    for (const [cId, mapCancha] of horariosPorCanchaMap.entries()) {
+      horariosPorCancha.set(
+        cId,
+        Array.from(mapCancha.values()).sort((a, b) => a.horaInicio.localeCompare(b.horaInicio)),
+      );
     }
 
     const canchas = canchasDocs.map((c) =>
@@ -354,7 +366,12 @@ export function suscribirCatalogoPublico(
 export async function obtenerDisponibilidadCanchaCloud(
   canchaId: string,
   fecha: string,
-): Promise<{ fecha: string; cancha: Cancha }> {
+): Promise<{
+  fecha: string;
+  cancha: Cancha;
+  horariosSemana: Horario[];
+  ocupadosSemana: Array<{ fecha: string; horarioId: string }>;
+}> {
   const idStr = String(canchaId);
   if (!ID_REGEX.test(idStr)) {
     throw new Error('Identificador de cancha inválido.');
@@ -377,22 +394,41 @@ export async function obtenerDisponibilidadCanchaCloud(
       query(
         collection(db, 'slotLocks'),
         where('canchaId', '==', idStr),
-        where('fecha', '==', fecha),
         where('activo', '==', true),
       ),
     );
 
-    const ocupadosSet = new Set(locksSnap.docs.map((d) => String(d.data().horarioId || '')));
+    const ocupadosSemana = locksSnap.docs.map((d) => ({
+      fecha: String(d.data().fecha || ''),
+      horarioId: String(d.data().horarioId || ''),
+    }));
+    const ocupadosSet = new Set(
+      ocupadosSemana.filter((o) => o.fecha === fecha).map((o) => o.horarioId),
+    );
     const diaConsulta = obtenerDiaSemanaDesdeFecha(fecha);
 
-    const horarios = horariosSnap.docs
+    const horariosSemana = horariosSnap.docs
       .map((d) => docAHorario(d.id, d.data(), ocupadosSet))
-      .filter((h) => h.diaSemana === 'Todos los días' || h.diaSemana === diaConsulta)
       .sort((a, b) => a.horaInicio.localeCompare(b.horaInicio));
+
+    const horariosPorHoraMap = new Map<string, Horario>();
+    for (const h of horariosSemana) {
+      if (h.diaSemana !== 'Todos los días' && h.diaSemana !== diaConsulta) continue;
+      const clave = `${h.horaInicio}|${h.horaFin}`;
+      const previo = horariosPorHoraMap.get(clave);
+      if (!previo || (previo.diaSemana === 'Todos los días' && h.diaSemana === diaConsulta)) {
+        horariosPorHoraMap.set(clave, h);
+      }
+    }
+    const horarios = Array.from(horariosPorHoraMap.values()).sort((a, b) =>
+      a.horaInicio.localeCompare(b.horaInicio),
+    );
 
     return {
       fecha,
       cancha: docACancha(canchaSnap.id, canchaSnap.data(), horarios),
+      horariosSemana,
+      ocupadosSemana,
     };
   } catch (err) {
     if (err instanceof Error && err.message === 'Cancha no encontrada.') {
@@ -870,6 +906,71 @@ export async function agregarHorarioCloud(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `horarios/${hRef.id}`);
+  }
+}
+
+export async function agregarHorariosLoteCloud(
+  duenoUid: string,
+  payload: {
+    canchaId: string;
+    dias: string[];
+    horaApertura: string;
+    horaCierre: string;
+    horariosExistentes: Horario[];
+  },
+): Promise<{ agregados: number; reactivados: number }> {
+  const hIni = Number(payload.horaApertura.split(':')[0]);
+  const hFin = Number(payload.horaCierre.split(':')[0]);
+  if (!Number.isInteger(hIni) || !Number.isInteger(hFin) || hIni >= hFin) {
+    throw new Error('La hora de cierre debe ser posterior a la de apertura.');
+  }
+
+  const existentesMap = new Map<string, Horario>();
+  for (const h of payload.horariosExistentes) {
+    existentesMap.set(`${h.diaSemana}|${h.horaInicio}|${h.horaFin}`, h);
+  }
+
+  const batch = writeBatch(db);
+  let agregados = 0;
+  let reactivados = 0;
+
+  for (const dia of payload.dias) {
+    for (let h = hIni; h < hFin; h += 1) {
+      const horaInicio = `${String(h).padStart(2, '0')}:00`;
+      const horaFin = `${String(h + 1).padStart(2, '0')}:00`;
+      const existente = existentesMap.get(`${dia}|${horaInicio}|${horaFin}`);
+      if (!existente) {
+        const hRef = doc(collection(db, 'horarios'));
+        batch.set(hRef, {
+          canchaId: payload.canchaId,
+          duenoUid,
+          diaSemana: dia,
+          horaInicio,
+          horaFin,
+          disponible: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        agregados += 1;
+      } else if (!existente.disponible) {
+        batch.update(doc(db, 'horarios', String(existente.id)), {
+          disponible: true,
+          updatedAt: serverTimestamp(),
+        });
+        reactivados += 1;
+      }
+    }
+  }
+
+  if (agregados === 0 && reactivados === 0) {
+    return { agregados: 0, reactivados: 0 };
+  }
+
+  try {
+    await batch.commit();
+    return { agregados, reactivados };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `horarios/lote/${payload.canchaId}`);
   }
 }
 

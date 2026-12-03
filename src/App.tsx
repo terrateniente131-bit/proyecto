@@ -9,6 +9,7 @@ import {
   type EntityId,
   type UsuarioConcreto,
 } from './models/index.ts';
+import { obtenerFechaLocalISO } from './utils/horarios.ts';
 import { ADMIN_BOOTSTRAP_EMAIL, auth } from './firebase/config.ts';
 import {
   cancelarMiReserva,
@@ -50,7 +51,7 @@ import { AuthModal } from './components/AuthModal.tsx';
 import { ReservaModal } from './components/ReservaModal.tsx';
 
 export default function App() {
-  const hoyISO = new Date().toISOString().slice(0, 10);
+  const hoyISO = obtenerFechaLocalISO(0);
 
   const [vistaActiva, setVistaActiva] = useState<VistaActiva>('explorar');
   const [sessionChecked, setSessionChecked] = useState(false);

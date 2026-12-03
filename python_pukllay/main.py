@@ -1,5 +1,5 @@
 from datetime import date  # Importa la clase date para obtener la fecha actual
-from modelos import Administrador, Dueno  # Importa subclases para verificar tipo con isinstance()
+from modelos import Administrador, Cliente, Dueno  # Subclases para verificar tipo con isinstance()
 from sistema import SistemaPukllay  # Importa el coordinador entre POO y SQLite
 
 
@@ -41,6 +41,7 @@ def main() -> None:
         print("8. Editar precio de una cancha (Dueño/Admin)")
         print("9. Listar usuarios (Administrador)")
         print("10. Configurar Administrador inicial")
+        print("11. Cancelar una reserva (Dueño de la reserva/Admin)")
         print("0. Salir")
 
         opcion = input("Elige una opción: ").strip()  # Lee la opción elegida por teclado
@@ -87,9 +88,10 @@ def main() -> None:
                 reservas = sistema.listar_reservas_cliente(usuario_actual.id)
                 print("\n--- Mis Reservas ---")
                 for r in reservas:  # Recorre cada objeto Reserva retornado
+                    estado_pago = r.pago.estado if r.pago else "sin pago"
                     print(
-                        f"{r.codigo_reserva} | {r.cancha_nombre} | {r.fecha} {r.hora_inicio}-{r.hora_fin} | "
-                        f"S/ {r.monto_total:.2f} | Estado: {r.estado}"
+                        f"[ID {r.id}] {r.codigo_reserva} | {r.cancha_nombre} | {r.fecha} {r.hora_inicio}-{r.hora_fin} | "
+                        f"S/ {r.monto_total:.2f} | Estado: {r.estado} | Pago: {estado_pago}"
                     )
                 print()
 
@@ -138,6 +140,29 @@ def main() -> None:
                 password = input("Contraseña (mín. 6 caracteres): ")
                 usuario_actual = sistema.configurar_admin_inicial(nombre, email, password)
                 print(f"\nAdministrador configurado: {usuario_actual.mostrar_perfil()}\n")
+
+            elif opcion == "11":
+                if not usuario_actual:
+                    print("\nDebes iniciar sesión primero.\n")
+                    continue
+                if isinstance(usuario_actual, Cliente):
+                    reservas = sistema.listar_reservas_cliente(usuario_actual.id)
+                    if not reservas:
+                        print("\nNo tienes reservas para cancelar.\n")
+                        continue
+                    print("\n--- Tus Reservas ---")
+                    for r in reservas:
+                        print(
+                            f"[ID {r.id}] {r.codigo_reserva} | {r.cancha_nombre} | "
+                            f"{r.fecha} {r.hora_inicio}-{r.hora_fin} | Estado: {r.estado}"
+                        )
+                reserva_id = int(input("ID de la reserva a cancelar: "))
+                cancelada = sistema.cancelar_reserva(usuario_actual, reserva_id)
+                estado_pago = cancelada.pago.estado if cancelada.pago else "sin pago"
+                print(
+                    f"\nReserva {cancelada.codigo_reserva} cancelada "
+                    f"(Estado: {cancelada.estado} | Pago: {estado_pago}).\n"
+                )
 
             elif opcion == "0":
                 print("Hasta luego.")

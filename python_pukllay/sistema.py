@@ -1,3 +1,4 @@
+from datetime import date, datetime  # Permite validar formato YYYY-MM-DD y comparar con la fecha de hoy
 import hashlib  # Módulo estándar para cifrar contraseñas con el algoritmo scrypt
 import hmac  # Permite comparar hashes de forma segura (evita ataques de tiempo)
 import os  # Genera bytes aleatorios (sal) y lee variables de entorno
@@ -38,6 +39,8 @@ class SistemaPukllay:
     Clase coordinadora del sistema.
     Conecta las clases POO (Usuario, Cancha, Horario, Reserva, Pago) con SQLite.
     """
+
+    METODOS_PAGO_VALIDOS = ("Yape", "Plin", "Tarjeta", "Efectivo")
 
     def __init__(self, ruta_bd: str = RUTA_BD_DEFECTO):
         self.ruta_bd = ruta_bd  # Guarda la ruta del archivo SQLite que usará esta instancia
@@ -174,8 +177,30 @@ class SistemaPukllay:
         referencia: str = "",
     ) -> Reserva:
         """Verifica disponibilidad en SQLite y registra una Reserva junto con su Pago."""
-        if not cliente.esta_activo():  # Valida mediante el método del objeto Usuario
-            raise PermissionError("Usuario suspendido.")
+        if not isinstance(cliente, Cliente):  # Solo la subclase Cliente puede reservar
+            raise PermissionError("Solo un usuario con rol Cliente puede realizar reservas.")
+        if not cliente.puede_reservar():  # Delega al método propio de Cliente
+            raise PermissionError("El cliente no está habilitado para reservar (cuenta suspendida).")
+
+        fecha_limpia = fecha.strip() if isinstance(fecha, str) else ""
+        try:
+            if len(fecha_limpia) != 10:
+                raise ValueError
+            fecha_obj = datetime.strptime(fecha_limpia, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("La fecha debe tener el formato válido YYYY-MM-DD.")
+
+        if fecha_obj < date.today():
+            raise ValueError("No se puede reservar en una fecha anterior a hoy.")
+
+        fecha = fecha_limpia
+
+        metodo_limpio = metodo_pago.strip() if isinstance(metodo_pago, str) else ""
+        if metodo_limpio not in self.METODOS_PAGO_VALIDOS:
+            raise ValueError(
+                f"Método de pago no válido. Solo se permite: {', '.join(self.METODOS_PAGO_VALIDOS)}."
+            )
+        metodo_pago = metodo_limpio
 
         with obtener_conexion(self.ruta_bd) as conn:
             cancha_row = conn.execute(
@@ -288,6 +313,82 @@ class SistemaPukllay:
                     )
                 )
             return lista
+
+    def cancelar_reserva(self, usuario: Usuario, reserva_id: int) -> Reserva:
+        """
+        Cancela una reserva usando Reserva.cancelar() (que invoca Pago.reembolsar() si estaba pagada)
+        y guarda el nuevo estado de la reserva y del pago en SQLite.
+        Solo permite cancelar al dueño de la reserva o al Administrador.
+        """
+        if not usuario.esta_activo():
+            raise PermissionError("Usuario suspendido.")
+
+        with obtener_conexion(self.ruta_bd) as conn:
+            fila = conn.execute(
+                "SELECT r.*, c.nombre as cancha_nombre, p.id as pago_id, p.metodo as pago_metodo, "
+                "p.monto as pago_monto, p.estado as pago_estado, p.referencia as pago_ref "
+                "FROM reservas r "
+                "JOIN canchas c ON c.id = r.cancha_id "
+                "LEFT JOIN pagos p ON p.reserva_id = r.id "
+                "WHERE r.id = ?",
+                (reserva_id,),
+            ).fetchone()
+
+            if not fila:
+                raise ValueError("Reserva no encontrada.")
+
+            if fila["cliente_id"] != usuario.id and not isinstance(usuario, Administrador):
+                raise PermissionError(
+                    "Solo el dueño de la reserva o el administrador puede cancelarla."
+                )
+
+            if fila["estado"] == "cancelada":
+                raise ValueError("La reserva ya se encuentra cancelada.")
+            if fila["estado"] == "completada":
+                raise ValueError("No se puede cancelar una reserva completada.")
+
+            pago = (
+                Pago(
+                    id_pago=fila["pago_id"],
+                    reserva_id=fila["id"],
+                    metodo=fila["pago_metodo"],
+                    monto=fila["pago_monto"],
+                    estado=fila["pago_estado"],
+                    referencia=fila["pago_ref"],
+                )
+                if fila["pago_id"]
+                else None
+            )
+
+            reserva = Reserva(
+                id_reserva=fila["id"],
+                cliente_id=fila["cliente_id"],
+                cancha_id=fila["cancha_id"],
+                horario_id=fila["horario_id"],
+                fecha=fila["fecha"],
+                hora_inicio=fila["hora_inicio"],
+                hora_fin=fila["hora_fin"],
+                monto_total=fila["monto_total"],
+                estado=fila["estado"],
+                codigo_reserva=fila["codigo_reserva"],
+                cancha_nombre=fila["cancha_nombre"],
+                pago=pago,
+            )
+
+            # Reserva.cancelar() cambia estado a 'cancelada' y llama a Pago.reembolsar() si estaba pagado
+            reserva.cancelar()
+
+            conn.execute(
+                "UPDATE reservas SET estado = ? WHERE id = ?",
+                (reserva.estado, reserva.id),
+            )
+            if reserva.pago:
+                conn.execute(
+                    "UPDATE pagos SET estado = ? WHERE id = ?",
+                    (reserva.pago.estado, reserva.pago.id),
+                )
+
+            return reserva
 
     # --- Operaciones de Dueño (Agregar, Editar y Borrar Grass en SQLite) ---
 

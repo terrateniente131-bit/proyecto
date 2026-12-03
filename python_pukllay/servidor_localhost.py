@@ -208,7 +208,11 @@ HTML_APP = """<!doctype html>
               alert("Inicia sesión primero para reservar.");
               return;
             }
-            const hoy = new Date().toISOString().slice(0, 10);
+            const ahora = new Date();
+            const anio = ahora.getFullYear();
+            const mes = String(ahora.getMonth() + 1).padStart(2, "0");
+            const dia = String(ahora.getDate()).padStart(2, "0");
+            const hoy = anio + "-" + mes + "-" + dia;
             try {
               const res = await api("/api/reservas", {
                 method: "POST",

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: pukllay-sport
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      # Si agregas un Disco Persistente en Render (plan de pago), descomenta y usa su ruta:
+      # - key: DATABASE_PATH
+      #   value: /var/data/pukllay.db
+      # Credenciales únicas de administrador recomendadas en Render -> Environment:
+      # - key: ADMIN_USER_ID
+      #   sync: false
+      # - key: ADMIN_PASSWORD
+      #   sync: false

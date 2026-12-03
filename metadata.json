@@ -1,0 +1,6 @@
+{
+  "name": "Pukllay Sport",
+  "description": "Sistema web de búsqueda y reserva de campos de grass sintético en Ayacucho, Perú, desarrollado con Programación Orientada a Objetos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

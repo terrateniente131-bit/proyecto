@@ -1,0 +1,395 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitivas Globales ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'terrateniente131@gmail.com'
+      );
+    }
+
+    // --- Validadores por Entidad (Blueprint Synchronicity) ---
+    function isValidUserFields(data) {
+      return data.keys().hasAll(['uid', 'nombre', 'email', 'telefono', 'ciudad', 'rol', 'estado', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'nombre', 'email', 'telefono', 'ciudad', 'rol', 'estado', 'verificado', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 120
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 150
+        && data.telefono is string && data.telefono.size() <= 30
+        && data.ciudad is string && data.ciudad.size() >= 2 && data.ciudad.size() <= 80
+        && data.rol in ['cliente', 'dueno', 'admin']
+        && data.estado in ['activo', 'suspendido']
+        && (!('verificado' in data) || data.verificado is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCanchaFields(data) {
+      return data.keys().hasAll([
+          'duenoUid', 'duenoNombre', 'nombre', 'ciudad', 'distrito', 'direccion',
+          'tipoFutbol', 'precioHora', 'descripcion', 'servicios', 'imagenUrl', 'estado',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'duenoUid', 'duenoNombre', 'duenoVerificado', 'nombre', 'ciudad', 'distrito', 'direccion',
+          'tipoFutbol', 'precioHora', 'descripcion', 'servicios', 'imagenUrl', 'estado',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.duenoUid)
+        && data.duenoNombre is string && data.duenoNombre.size() >= 2 && data.duenoNombre.size() <= 120
+        && (!('duenoVerificado' in data) || data.duenoVerificado is bool)
+        && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 120
+        && data.ciudad is string && data.ciudad.size() >= 2 && data.ciudad.size() <= 60
+        && data.distrito is string && data.distrito.size() >= 2 && data.distrito.size() <= 80
+        && data.direccion is string && data.direccion.size() >= 3 && data.direccion.size() <= 180
+        && data.tipoFutbol in ['Fútbol 5', 'Fútbol 6', 'Fútbol 7', 'Fútbol 11']
+        && data.precioHora is number && data.precioHora > 0 && data.precioHora <= 5000
+        && data.descripcion is string && data.descripcion.size() <= 600
+        && data.servicios is string && data.servicios.size() <= 300
+        && data.imagenUrl is string && data.imagenUrl.size() >= 1 && data.imagenUrl.size() <= 350000
+        && data.estado in ['activa', 'pendiente', 'inactiva']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHorarioFields(data) {
+      return data.keys().hasAll(['canchaId', 'duenoUid', 'diaSemana', 'horaInicio', 'horaFin', 'disponible', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['canchaId', 'duenoUid', 'diaSemana', 'horaInicio', 'horaFin', 'disponible', 'createdAt', 'updatedAt'])
+        && isValidId(data.canchaId)
+        && isValidId(data.duenoUid)
+        && data.diaSemana in ['Todos los días', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
+        && data.horaInicio is string && data.horaInicio.size() == 5 && data.horaInicio.matches('^\\d{2}:\\d{2}$')
+        && data.horaFin is string && data.horaFin.size() == 5 && data.horaFin.matches('^\\d{2}:\\d{2}$')
+        && data.disponible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReservaFields(data) {
+      return data.keys().hasAll([
+          'clienteUid', 'clienteNombre', 'clienteTelefono', 'duenoUid',
+          'canchaId', 'canchaNombre', 'canchaCiudad', 'canchaDistrito',
+          'horarioId', 'fecha', 'horaInicio', 'horaFin', 'montoTotal',
+          'estado', 'codigoReserva', 'pagoMetodo', 'pagoEstado', 'pagoReferencia',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'clienteUid', 'clienteNombre', 'clienteTelefono', 'duenoUid',
+          'canchaId', 'canchaNombre', 'canchaCiudad', 'canchaDistrito',
+          'horarioId', 'fecha', 'horaInicio', 'horaFin', 'montoTotal',
+          'estado', 'codigoReserva', 'pagoMetodo', 'pagoEstado', 'pagoReferencia',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.clienteUid)
+        && data.clienteNombre is string && data.clienteNombre.size() >= 2 && data.clienteNombre.size() <= 120
+        && data.clienteTelefono is string && data.clienteTelefono.size() <= 30
+        && isValidId(data.duenoUid)
+        && isValidId(data.canchaId)
+        && data.canchaNombre is string && data.canchaNombre.size() >= 2 && data.canchaNombre.size() <= 120
+        && data.canchaCiudad is string && data.canchaCiudad.size() >= 2 && data.canchaCiudad.size() <= 60
+        && data.canchaDistrito is string && data.canchaDistrito.size() >= 2 && data.canchaDistrito.size() <= 80
+        && isValidId(data.horarioId)
+        && data.fecha is string && data.fecha.size() == 10 && data.fecha.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.horaInicio is string && data.horaInicio.size() == 5 && data.horaInicio.matches('^\\d{2}:\\d{2}$')
+        && data.horaFin is string && data.horaFin.size() == 5 && data.horaFin.matches('^\\d{2}:\\d{2}$')
+        && data.montoTotal is number && data.montoTotal > 0 && data.montoTotal <= 5000
+        && data.estado in ['pendiente', 'confirmada', 'completada', 'cancelada']
+        && data.codigoReserva is string && data.codigoReserva.size() >= 4 && data.codigoReserva.size() <= 24 && data.codigoReserva.matches('^PK-\\d{4}-\\d{3,6}$')
+        && data.pagoMetodo in ['Yape', 'Plin', 'Tarjeta', 'Efectivo']
+        && data.pagoEstado in ['pagado', 'pendiente', 'reembolsado']
+        && data.pagoReferencia is string && data.pagoReferencia.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSlotLockFields(data) {
+      return data.keys().hasAll(['canchaId', 'horarioId', 'fecha', 'reservaId', 'clienteUid', 'duenoUid', 'activo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['canchaId', 'horarioId', 'fecha', 'reservaId', 'clienteUid', 'duenoUid', 'activo', 'createdAt', 'updatedAt'])
+        && isValidId(data.canchaId)
+        && isValidId(data.horarioId)
+        && data.fecha is string && data.fecha.size() == 10 && data.fecha.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.reservaId)
+        && isValidId(data.clienteUid)
+        && isValidId(data.duenoUid)
+        && data.activo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function userIsVerifiedDuenoOrAdmin() {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.rol == 'dueno' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.estado == 'activo' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificado == true
+      );
+    }
+
+    function userIsActive() {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.estado == 'activo'
+      );
+    }
+
+    // --- Test de conexión requerido ---
+    match /test/{docId} {
+      allow get: if isValidId(docId);
+    }
+
+    // --- Colección /users/{userId} (PII protegida) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserFields(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().estado == 'activo'
+        && (!('verificado' in incoming()) || incoming().verificado == false || isAdmin())
+        && (incoming().rol in ['cliente', 'dueno'] || (incoming().rol == 'admin' && isAdmin()));
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserFields(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().rol == existing().rol
+            && incoming().estado == existing().estado
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'telefono', 'ciudad', 'updatedAt'])
+          )
+        );
+    }
+
+    // --- Colección /admins/{userId} ---
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+    }
+
+    // --- Colección /canchas/{canchaId} ---
+    match /canchas/{canchaId} {
+      allow get: if isValidId(canchaId) && (
+        existing().estado == 'activa' ||
+        (isSignedIn() && existing().duenoUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().estado == 'activa'
+        || (isSignedIn() && existing().duenoUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(canchaId)
+        && isValidCanchaFields(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userIsVerifiedDuenoOrAdmin()
+        && (incoming().duenoUid == request.auth.uid || isAdmin())
+        && (!('duenoVerificado' in incoming()) || incoming().duenoVerificado == true || isAdmin());
+      allow update: if isVerifiedUser()
+        && isValidId(canchaId)
+        && isValidCanchaFields(incoming())
+        && incoming().duenoUid == existing().duenoUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().duenoUid == request.auth.uid
+            && (incoming().estado != 'activa' || userIsVerifiedDuenoOrAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nombre', 'ciudad', 'distrito', 'direccion', 'tipoFutbol',
+              'precioHora', 'descripcion', 'servicios', 'imagenUrl', 'estado', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(canchaId)
+        && (existing().duenoUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Colección /horarios/{horarioId} ---
+    match /horarios/{horarioId} {
+      allow get: if isValidId(horarioId) && (
+        existing().disponible == true ||
+        (isSignedIn() && existing().duenoUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().disponible == true
+        || (isSignedIn() && existing().duenoUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(horarioId)
+        && isValidHorarioFields(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/canchas/$(incoming().canchaId))
+        && (
+          isAdmin() ||
+          (
+            incoming().duenoUid == request.auth.uid &&
+            get(/databases/$(database)/documents/canchas/$(incoming().canchaId)).data.duenoUid == request.auth.uid
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(horarioId)
+        && isValidHorarioFields(incoming())
+        && incoming().canchaId == existing().canchaId
+        && incoming().duenoUid == existing().duenoUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().duenoUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'diaSemana', 'horaInicio', 'horaFin', 'disponible', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(horarioId)
+        && (existing().duenoUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Colección /reservas/{reservaId} ---
+    match /reservas/{reservaId} {
+      allow get: if isSignedIn() && isValidId(reservaId) && (
+        existing().clienteUid == request.auth.uid ||
+        existing().duenoUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().clienteUid == request.auth.uid ||
+        existing().duenoUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(reservaId)
+        && isValidReservaFields(incoming())
+        && incoming().clienteUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().estado in ['pendiente', 'confirmada']
+        && userIsActive()
+        && exists(/databases/$(database)/documents/canchas/$(incoming().canchaId))
+        && get(/databases/$(database)/documents/canchas/$(incoming().canchaId)).data.estado == 'activa'
+        && get(/databases/$(database)/documents/canchas/$(incoming().canchaId)).data.duenoUid == incoming().duenoUid
+        && incoming().montoTotal == get(/databases/$(database)/documents/canchas/$(incoming().canchaId)).data.precioHora
+        && (
+          (incoming().pagoMetodo == 'Efectivo' && incoming().estado == 'pendiente' && incoming().pagoEstado == 'pendiente') ||
+          (incoming().pagoMetodo != 'Efectivo' && incoming().estado == 'confirmada' && incoming().pagoEstado == 'pagado')
+        )
+        && exists(/databases/$(database)/documents/horarios/$(incoming().horarioId))
+        && get(/databases/$(database)/documents/horarios/$(incoming().horarioId)).data.canchaId == incoming().canchaId
+        && get(/databases/$(database)/documents/horarios/$(incoming().horarioId)).data.disponible == true
+        && getAfter(/databases/$(database)/documents/slotLocks/$(incoming().canchaId + '_' + incoming().horarioId + '_' + incoming().fecha)).data.activo == true
+        && getAfter(/databases/$(database)/documents/slotLocks/$(incoming().canchaId + '_' + incoming().horarioId + '_' + incoming().fecha)).data.reservaId == reservaId;
+      allow update: if isVerifiedUser()
+        && isValidId(reservaId)
+        && isValidReservaFields(incoming())
+        && incoming().clienteUid == existing().clienteUid
+        && incoming().duenoUid == existing().duenoUid
+        && incoming().canchaId == existing().canchaId
+        && incoming().horarioId == existing().horarioId
+        && incoming().codigoReserva == existing().codigoReserva
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().estado in ['pendiente', 'confirmada'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'pagoEstado', 'updatedAt']) &&
+            (
+              // Acción Cliente: cancelar su propia reserva
+              (existing().clienteUid == request.auth.uid && incoming().estado == 'cancelada') ||
+              // Acción Dueño: aprobar (confirmada), completar o cancelar solicitud
+              (existing().duenoUid == request.auth.uid && incoming().estado in ['confirmada', 'completada', 'cancelada'])
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(reservaId);
+    }
+
+    // --- Colección /slotLocks/{lockId} (Sin PII) ---
+    match /slotLocks/{lockId} {
+      allow get: if isValidId(lockId) && (
+        existing().activo == true ||
+        (isSignedIn() && (existing().clienteUid == request.auth.uid || existing().duenoUid == request.auth.uid)) ||
+        isAdmin()
+      );
+      allow list: if existing().activo == true
+        || (isSignedIn() && (existing().clienteUid == request.auth.uid || existing().duenoUid == request.auth.uid))
+        || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(lockId)
+        && isValidSlotLockFields(incoming())
+        && lockId == (incoming().canchaId + '_' + incoming().horarioId + '_' + incoming().fecha)
+        && incoming().clienteUid == request.auth.uid
+        && incoming().activo == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/reservas/$(incoming().reservaId));
+      allow update: if isVerifiedUser()
+        && isValidId(lockId)
+        && isValidSlotLockFields(incoming())
+        && lockId == (incoming().canchaId + '_' + incoming().horarioId + '_' + incoming().fecha)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Liberar un slot al cancelar reserva
+          (
+            existing().activo == true &&
+            incoming().activo == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['activo', 'updatedAt']) &&
+            (existing().clienteUid == request.auth.uid || existing().duenoUid == request.auth.uid || isAdmin())
+          ) ||
+          // Volver a reservar un slot previamente liberado
+          (
+            existing().activo == false &&
+            incoming().activo == true &&
+            incoming().clienteUid == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/reservas/$(incoming().reservaId))
+          )
+        );
+      allow delete: if isAdmin() && isValidId(lockId);
+    }
+  }
+}

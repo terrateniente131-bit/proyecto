@@ -1,0 +1,436 @@
+{
+  "entities": {
+    "Usuario": {
+      "title": "Usuario",
+      "description": "Perfil de usuario registrado en Pukllay Sport (cliente, dueño o administrador).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID de Firebase Authentication"
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Nombre completo del usuario"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 150,
+          "description": "Correo electrónico verificado"
+        },
+        "telefono": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30,
+          "description": "Teléfono de contacto"
+        },
+        "ciudad": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Ciudad principal del usuario"
+        },
+        "rol": {
+          "type": "string",
+          "enum": ["cliente", "dueno", "admin"],
+          "description": "Rol del usuario en la plataforma"
+        },
+        "estado": {
+          "type": "string",
+          "enum": ["activo", "suspendido"],
+          "description": "Estado de la cuenta"
+        },
+        "verificado": {
+          "type": "boolean",
+          "description": "Insignia de verificación otorgada por el administrador para publicar canchas y combatir fraudes"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación (server timestamp)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización (server timestamp)"
+        }
+      },
+      "required": ["uid", "nombre", "email", "telefono", "ciudad", "rol", "estado", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro de usuarios con privilegios de administrador.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Cancha": {
+      "title": "Cancha",
+      "description": "Campo de grass sintético publicado por un dueño.",
+      "type": "object",
+      "properties": {
+        "duenoUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "duenoNombre": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "duenoVerificado": {
+          "type": "boolean",
+          "description": "Insignia de verificación anti-fraude del dueño propietario"
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "ciudad": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "distrito": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "direccion": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "tipoFutbol": {
+          "type": "string",
+          "enum": ["Fútbol 5", "Fútbol 6", "Fútbol 7", "Fútbol 11"]
+        },
+        "precioHora": {
+          "type": "number"
+        },
+        "descripcion": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "servicios": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "imagenUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 350000
+        },
+        "estado": {
+          "type": "string",
+          "enum": ["activa", "pendiente", "inactiva"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "duenoUid",
+        "duenoNombre",
+        "nombre",
+        "ciudad",
+        "distrito",
+        "direccion",
+        "tipoFutbol",
+        "precioHora",
+        "descripcion",
+        "servicios",
+        "imagenUrl",
+        "estado",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Horario": {
+      "title": "Horario",
+      "description": "Bloque horario por día de la semana perteneciente a una cancha.",
+      "type": "object",
+      "properties": {
+        "canchaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "duenoUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "diaSemana": {
+          "type": "string",
+          "enum": ["Todos los días", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+        },
+        "horaInicio": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "horaFin": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "disponible": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["canchaId", "duenoUid", "diaSemana", "horaInicio", "horaFin", "disponible", "createdAt", "updatedAt"]
+    },
+    "Reserva": {
+      "title": "Reserva",
+      "description": "Solicitud o confirmación de reserva con código único y datos de pago.",
+      "type": "object",
+      "properties": {
+        "clienteUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clienteNombre": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "clienteTelefono": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "duenoUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "canchaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "canchaNombre": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "canchaCiudad": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "canchaDistrito": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "horarioId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fecha": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "horaInicio": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "horaFin": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "montoTotal": {
+          "type": "number"
+        },
+        "estado": {
+          "type": "string",
+          "enum": ["pendiente", "confirmada", "completada", "cancelada"]
+        },
+        "codigoReserva": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^PK-\\d{4}-\\d{3,6}$"
+        },
+        "pagoMetodo": {
+          "type": "string",
+          "enum": ["Yape", "Plin", "Tarjeta", "Efectivo"]
+        },
+        "pagoEstado": {
+          "type": "string",
+          "enum": ["pagado", "pendiente", "reembolsado"]
+        },
+        "pagoReferencia": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "clienteUid",
+        "clienteNombre",
+        "clienteTelefono",
+        "duenoUid",
+        "canchaId",
+        "canchaNombre",
+        "canchaCiudad",
+        "canchaDistrito",
+        "horarioId",
+        "fecha",
+        "horaInicio",
+        "horaFin",
+        "montoTotal",
+        "estado",
+        "codigoReserva",
+        "pagoMetodo",
+        "pagoEstado",
+        "pagoReferencia",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SlotLock": {
+      "title": "SlotLock",
+      "description": "Bloqueo público sin PII para garantizar exclusividad de un horario en una fecha.",
+      "type": "object",
+      "properties": {
+        "canchaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "horarioId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fecha": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "reservaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clienteUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "duenoUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activo": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["canchaId", "horarioId", "fecha", "reservaId", "clienteUid", "duenoUid", "activo", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/Usuario" },
+      "description": "Perfiles privados de usuarios registrados (acceso restringido al propio usuario o administrador)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Registro de administradores autorizados."
+    },
+    "/canchas/{canchaId}": {
+      "schema": { "$ref": "#/entities/Cancha" },
+      "description": "Catálogo de campos de grass sintético visible en todas las plataformas."
+    },
+    "/horarios/{horarioId}": {
+      "schema": { "$ref": "#/entities/Horario" },
+      "description": "Horarios por día de cada campo deportivo."
+    },
+    "/reservas/{reservaId}": {
+      "schema": { "$ref": "#/entities/Reserva" },
+      "description": "Reservas de usuarios, con acceso para el cliente dueño de la reserva, el propietario de la cancha y el administrador."
+    },
+    "/slotLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/SlotLock" },
+      "description": "Control atómico sin PII de ocupación de horarios por fecha."
+    }
+  }
+}

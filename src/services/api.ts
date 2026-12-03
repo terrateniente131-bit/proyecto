@@ -21,15 +21,17 @@ async function requestJson<T>(
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  if (token) {
+  if (token && token !== 'cookie') {
     headers.Authorization = `Bearer ${token}`;
   }
 
   const response = await fetch(url, {
     ...options,
+    credentials: 'include',
     headers,
   });
 
@@ -136,6 +138,20 @@ export async function iniciarSesion(payload: {
 export async function obtenerMiPerfil(token: string): Promise<UsuarioConcreto> {
   const data = await requestJson<{ usuario: UsuarioProps }>('/api/auth/me', {}, token);
   return crearInstanciaUsuario(data.usuario);
+}
+
+export async function obtenerSesionActual(): Promise<UsuarioConcreto | null> {
+  const data = await requestJson<{ autenticado: boolean; usuario: UsuarioProps | null }>(
+    '/api/auth/session',
+  );
+  if (!data.autenticado || !data.usuario) {
+    return null;
+  }
+  return crearInstanciaUsuario(data.usuario);
+}
+
+export async function cerrarSesionServidor(): Promise<void> {
+  await requestJson('/api/auth/logout', { method: 'POST' });
 }
 
 export async function listarNotificaciones(token: string): Promise<NotificacionItem[]> {

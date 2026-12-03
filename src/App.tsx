@@ -12,6 +12,7 @@ import {
 import { ADMIN_BOOTSTRAP_EMAIL, auth } from './firebase/config.ts';
 import {
   cancelarMiReserva,
+  cerrarSesionServidor,
   listarCanchasDueno,
   listarCanchasPublicas,
   listarMisReservas,
@@ -21,6 +22,7 @@ import {
   marcarTodasNotificacionesLeidas,
   obtenerMiPerfil,
   obtenerResumenAdmin,
+  obtenerSesionActual,
   type NotificacionItem,
 } from './services/api.ts';
 import { useTiempoReal } from './hooks/useTiempoReal.ts';
@@ -51,7 +53,9 @@ export default function App() {
   const hoyISO = new Date().toISOString().slice(0, 10);
 
   const [vistaActiva, setVistaActiva] = useState<VistaActiva>('explorar');
-  const [authReady, setAuthReady] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [firebaseChecked, setFirebaseChecked] = useState(false);
+  const authReady = sessionChecked && firebaseChecked;
   const [firebasePendiente, setFirebasePendiente] = useState<FirebaseUser | null>(null);
   const [firebaseUsuario, setFirebaseUsuario] = useState<UsuarioConcreto | null>(null);
   const [firebaseAdminConectado, setFirebaseAdminConectado] = useState(false);
@@ -161,6 +165,41 @@ export default function App() {
     }
   }, [localToken]);
 
+  // Restaurar sesión persistente (cookie HttpOnly) al actualizar la página (F5)
+  useEffect(() => {
+    let cancelado = false;
+    void obtenerSesionActual()
+      .then((usuarioSesion) => {
+        if (cancelado || !usuarioSesion) return;
+        if (usuarioSesion.rol === 'admin') {
+          setLocalUsuario(null);
+          setLocalToken(null);
+          setAdminToken('cookie');
+          setAdminUnicoUsuario(usuarioSesion);
+          setAdminSeccion('resumen');
+          setVistaActiva('panel-admin');
+        } else {
+          setAdminUnicoUsuario(null);
+          setAdminToken(null);
+          setLocalToken('cookie');
+          setLocalUsuario(usuarioSesion);
+          if (usuarioSesion.rol === 'dueno') {
+            setVistaActiva('panel-dueno');
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelado) {
+          setSessionChecked(true);
+        }
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
   // Observador persistente de sesión Firebase Auth (solo Cliente / Dueño o sincronización nube)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
@@ -168,7 +207,7 @@ export default function App() {
         setFirebaseUsuario(null);
         setFirebaseAdminConectado(false);
         setFirebasePendiente(null);
-        setAuthReady(true);
+        setFirebaseChecked(true);
         return;
       }
 
@@ -197,7 +236,7 @@ export default function App() {
       } catch {
         setFirebaseUsuario(null);
       } finally {
-        setAuthReady(true);
+        setFirebaseChecked(true);
       }
     });
 
@@ -545,7 +584,10 @@ export default function App() {
   }
 
   async function manejarCerrarSesion() {
-    await cerrarSesionFirebase();
+    await Promise.all([
+      cerrarSesionServidor().catch(() => {}),
+      cerrarSesionFirebase().catch(() => {}),
+    ]);
     setAdminUnicoUsuario(null);
     setAdminToken(null);
     setLocalUsuario(null);

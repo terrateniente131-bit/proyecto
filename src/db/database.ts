@@ -11,7 +11,13 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 export const db = new Database(DB_PATH);
 
-db.pragma('journal_mode = WAL');
+try {
+  db.pragma('wal_checkpoint(TRUNCATE)');
+} catch {
+  // Ignorar si la base de datos no estaba en modo WAL
+}
+db.pragma('journal_mode = DELETE');
+db.pragma('synchronous = FULL');
 db.pragma('foreign_keys = ON');
 
 export function inicializarBaseDeDatos(): void {

@@ -55,12 +55,15 @@ export function useTiempoReal({
   ]);
 
   useEffect(() => {
+    const prevToken = tokenRef.current;
     tokenRef.current = token;
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      if (token) {
+      if (token && token !== 'cookie') {
         ws.send(JSON.stringify({ tipo: 'auth', token }));
-      } else {
+      } else if (token === 'cookie' && prevToken !== 'cookie') {
+        ws.close();
+      } else if (!token) {
         ws.send(JSON.stringify({ tipo: 'logout' }));
       }
     }
@@ -81,7 +84,7 @@ export function useTiempoReal({
       ws.onopen = () => {
         intentos = 0;
         const currentToken = tokenRef.current;
-        if (currentToken) {
+        if (currentToken && currentToken !== 'cookie') {
           ws.send(JSON.stringify({ tipo: 'auth', token: currentToken }));
         }
         // Sincronizar catálogo tras reconexión por si hubo cambios mientras estaba desconectado

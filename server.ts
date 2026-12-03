@@ -168,19 +168,104 @@ function mapUsuarioRow(row: UsuarioRow): UsuarioProps {
   };
 }
 
-function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Debes iniciar sesión para continuar.' });
-    return;
-  }
-  const token = authHeader.slice(7).trim();
-  const payload = verificarTokenSesion(token);
-  if (!payload) {
-    res.status(401).json({ error: 'Sesión inválida o expirada.' });
-    return;
-  }
+const COOKIE_SESION = 'pukllay_session';
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 12;
 
+function parseCookies(cookieHeader?: string): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const eqIndex = part.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = part.slice(0, eqIndex).trim();
+    const rawVal = part.slice(eqIndex + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
+    }
+  }
+  return cookies;
+}
+
+function esPeticionHttps(req: Request): boolean {
+  const proto = req.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  return Boolean(req.secure || proto === 'https');
+}
+
+function establecerCookieSesion(req: Request, res: Response, token: string): void {
+  const partes = [
+    `${COOKIE_SESION}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    'HttpOnly',
+  ];
+  if (esPeticionHttps(req)) {
+    partes.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    partes.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', partes.join('; '));
+}
+
+function limpiarCookieSesion(req: Request, res: Response): void {
+  const partes = [
+    `${COOKIE_SESION}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+  ];
+  if (esPeticionHttps(req)) {
+    partes.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    partes.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', partes.join('; '));
+}
+
+function resolverTokenDeRequest(req: Request): { token: string | null; viaCookie: boolean } {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer && bearer !== 'cookie') {
+      return { token: bearer, viaCookie: false };
+    }
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[COOKIE_SESION]?.trim();
+  if (cookieToken) {
+    return { token: cookieToken, viaCookie: true };
+  }
+  return { token: null, viaCookie: false };
+}
+
+function verificarCsrfSiUsaCookie(req: Request): boolean {
+  const xrw = req.get('x-requested-with')?.trim().toLowerCase();
+  if (xrw === 'xmlhttprequest') {
+    return true;
+  }
+  const originHeader = req.get('origin')?.trim();
+  const hostHeader = (req.get('x-forwarded-host') || req.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!originHeader || !hostHeader) {
+    return false;
+  }
+  try {
+    const originHost = new URL(originHeader).host.toLowerCase();
+    return originHost === hostHeader;
+  } catch {
+    return false;
+  }
+}
+
+function resolverUsuarioDesdePayload(
+  payload: TokenPayload,
+):
+  | { ok: true; usuario: Cliente | Dueno | Administrador }
+  | { ok: false; status: number; error: string } {
   if (payload.rol === 'admin' && typeof payload.userId === 'string') {
     const envAdminId = process.env.ADMIN_USER_ID?.trim();
     const envAdminPass = process.env.ADMIN_PASSWORD;
@@ -193,21 +278,21 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void 
       : Boolean(envAdminId && envAdminPass) && constantTimeEqualString(payload.userId, envAdminId!);
 
     if (!authorized) {
-      res.status(401).json({ error: 'Cuenta de administrador no autorizada.' });
-      return;
+      return { ok: false, status: 401, error: 'Cuenta de administrador no autorizada.' };
     }
 
-    req.usuario = new Administrador({
-      id: payload.userId,
-      nombre: rowAdmin?.nombre || 'Administrador Pukllay',
-      email: rowAdmin?.email || 'admin@pukllaysport.pe',
-      telefono: '966000000',
-      ciudad: 'Ayacucho',
-      estado: 'activo',
-      fechaRegistro: rowAdmin?.fecha_registro || new Date().toISOString(),
-    });
-    next();
-    return;
+    return {
+      ok: true,
+      usuario: new Administrador({
+        id: payload.userId,
+        nombre: rowAdmin?.nombre || 'Administrador Pukllay',
+        email: rowAdmin?.email || 'admin@pukllaysport.pe',
+        telefono: '966000000',
+        ciudad: 'Ayacucho',
+        estado: 'activo',
+        fechaRegistro: rowAdmin?.fecha_registro || new Date().toISOString(),
+      }),
+    };
   }
 
   const row = db
@@ -215,16 +300,41 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void 
     .get(payload.userId) as UsuarioRow | undefined;
 
   if (!row) {
-    res.status(401).json({ error: 'Usuario no encontrado.' });
-    return;
+    return { ok: false, status: 401, error: 'Usuario no encontrado.' };
   }
 
   if (row.estado !== 'activo') {
-    res.status(403).json({ error: 'Tu cuenta se encuentra suspendida. Contacta al administrador.' });
+    return { ok: false, status: 403, error: 'Tu cuenta se encuentra suspendida. Contacta al administrador.' };
+  }
+
+  return { ok: true, usuario: crearInstanciaUsuario(mapUsuarioRow(row)) };
+}
+
+function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
+  const { token, viaCookie } = resolverTokenDeRequest(req);
+  if (!token) {
+    res.status(401).json({ error: 'Debes iniciar sesión para continuar.' });
     return;
   }
 
-  req.usuario = crearInstanciaUsuario(mapUsuarioRow(row));
+  if (viaCookie && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !verificarCsrfSiUsaCookie(req)) {
+    res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+    return;
+  }
+
+  const payload = verificarTokenSesion(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Sesión inválida o expirada.' });
+    return;
+  }
+
+  const resuelto = resolverUsuarioDesdePayload(payload);
+  if (!resuelto.ok) {
+    res.status(resuelto.status).json({ error: resuelto.error });
+    return;
+  }
+
+  req.usuario = resuelto.usuario;
   next();
 }
 
@@ -327,8 +437,25 @@ function enviarJsonWs(ws: WebSocket, payload: Record<string, unknown>): void {
   }
 }
 
-wss.on('connection', (ws) => {
-  wsClients.set(ws, { userId: null, rol: null, isAlive: true });
+wss.on('connection', (ws, req) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[COOKIE_SESION]?.trim();
+  const credsIniciales = cookieToken ? resolverCredencialesTokenWs(cookieToken) : null;
+
+  wsClients.set(ws, {
+    userId: credsIniciales ? credsIniciales.userId : null,
+    rol: credsIniciales ? credsIniciales.rol : null,
+    isAlive: true,
+  });
+
+  if (credsIniciales) {
+    enviarJsonWs(ws, {
+      tipo: 'auth:ok',
+      userId: credsIniciales.userId,
+      rol: credsIniciales.rol,
+      notificaciones: obtenerNotificacionesUsuario(credsIniciales.userId, credsIniciales.rol),
+    });
+  }
 
   ws.on('pong', () => {
     const meta = wsClients.get(ws);
@@ -524,6 +651,7 @@ app.post('/api/admin/auth/setup', (req, res) => {
     fechaRegistro: adminRow.fecha_registro,
   });
   const token = crearTokenSesion(admin.id, 'admin');
+  establecerCookieSesion(req, res, token);
   res.status(201).json({ token, usuario: admin.toJSON() });
 });
 
@@ -602,6 +730,7 @@ app.post('/api/admin/auth/login', (req, res) => {
     fechaRegistro: adminFecha,
   });
   const token = crearTokenSesion(admin.id, 'admin');
+  establecerCookieSesion(req, res, token);
   res.json({ token, usuario: admin.toJSON() });
 });
 
@@ -675,6 +804,7 @@ app.post('/api/auth/claim-admin', (req, res) => {
 
   const admin = crearInstanciaUsuario(mapUsuarioRow(row));
   const token = crearTokenSesion(admin.id, admin.rol);
+  establecerCookieSesion(req, res, token);
 
   res.status(201).json({ token, usuario: admin.toJSON() });
 });
@@ -755,6 +885,7 @@ app.post('/api/auth/register', (req, res) => {
     });
   }
   emitirAAdmins({ tipo: 'admin:actualizado' });
+  establecerCookieSesion(req, res, token);
 
   res.status(201).json({ token, usuario: usuario.toJSON() });
 });
@@ -819,8 +950,40 @@ app.post('/api/auth/login', (req, res) => {
 
   const usuario = crearInstanciaUsuario(mapUsuarioRow(row));
   const token = crearTokenSesion(usuario.id, usuario.rol);
+  establecerCookieSesion(req, res, token);
 
   res.json({ token, usuario: usuario.toJSON() });
+});
+
+app.get('/api/auth/session', (req, res) => {
+  const { token } = resolverTokenDeRequest(req);
+  if (!token) {
+    res.json({ autenticado: false, usuario: null });
+    return;
+  }
+  const payload = verificarTokenSesion(token);
+  if (!payload) {
+    limpiarCookieSesion(req, res);
+    res.json({ autenticado: false, usuario: null });
+    return;
+  }
+  const resuelto = resolverUsuarioDesdePayload(payload);
+  if (!resuelto.ok) {
+    limpiarCookieSesion(req, res);
+    res.json({ autenticado: false, usuario: null });
+    return;
+  }
+  res.json({ autenticado: true, usuario: resuelto.usuario.toJSON() });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const { viaCookie } = resolverTokenDeRequest(req);
+  if (viaCookie && !verificarCsrfSiUsaCookie(req)) {
+    res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+    return;
+  }
+  limpiarCookieSesion(req, res);
+  res.json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {

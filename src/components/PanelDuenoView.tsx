@@ -7,8 +7,11 @@ import {
   ClipboardCheck,
   ImagePlus,
   Plus,
+  QrCode,
   Search,
   ShieldAlert,
+  Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -116,6 +119,47 @@ async function comprimirImagenAWebDataUrl(archivo: File): Promise<string> {
   });
 }
 
+async function comprimirQrAWebDataUrl(archivo: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen del QR.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('El archivo QR no es una imagen válida.'));
+      img.onload = () => {
+        const intentar = (maxAncho: number, calidad: number): string => {
+          const escala = img.width > maxAncho ? maxAncho / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * escala);
+          canvas.height = Math.round(img.height * escala);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            throw new Error('No se pudo procesar el código QR.');
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL('image/jpeg', calidad);
+        };
+        try {
+          let resultado = intentar(520, 0.8);
+          if (resultado.length > 220_000) {
+            resultado = intentar(400, 0.68);
+          }
+          if (resultado.length > 240_000) {
+            resultado = intentar(320, 0.55);
+          }
+          resolve(resultado);
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error('No se pudo procesar el código QR.'));
+        }
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(archivo);
+  });
+}
+
 export function PanelDuenoView({
   usuario,
   authToken = null,
@@ -158,10 +202,34 @@ export function PanelDuenoView({
   const [imagenUrl, setImagenUrl] = useState(IMAGENES_CANCHAS[0].url);
   const [nombreArchivoFoto, setNombreArchivoFoto] = useState('');
   const [procesandoFoto, setProcesandoFoto] = useState(false);
+
+  // Medios de cobro en registro de cancha
+  const [pagoTitular, setPagoTitular] = useState(usuario?.nombre || '');
+  const [pagoYape, setPagoYape] = useState(usuario?.telefono || '');
+  const [pagoPlin, setPagoPlin] = useState('');
+  const [pagoCuenta, setPagoCuenta] = useState('');
+  const [pagoQrUrl, setPagoQrUrl] = useState('');
+  const [nombreArchivoQr, setNombreArchivoQr] = useState('');
+  const [procesandoQr, setProcesandoQr] = useState(false);
+  const [pagoAceptaEfectivo, setPagoAceptaEfectivo] = useState(true);
+  const [pagoInstrucciones, setPagoInstrucciones] = useState('');
+
   const [errorForm, setErrorForm] = useState('');
   const [guardando, setGuardando] = useState(false);
 
-
+  // Editor de medios de cobro en canchas existentes
+  const [editPagoId, setEditPagoId] = useState<EntityId | null>(null);
+  const [editPagoTitular, setEditPagoTitular] = useState('');
+  const [editPagoYape, setEditPagoYape] = useState('');
+  const [editPagoPlin, setEditPagoPlin] = useState('');
+  const [editPagoCuenta, setEditPagoCuenta] = useState('');
+  const [editPagoQrUrl, setEditPagoQrUrl] = useState('');
+  const [editPagoAceptaEfectivo, setEditPagoAceptaEfectivo] = useState(true);
+  const [editPagoInstrucciones, setEditPagoInstrucciones] = useState('');
+  const [procesandoEditQr, setProcesandoEditQr] = useState(false);
+  const [guardandoPago, setGuardandoPago] = useState(false);
+  const [errorEditPago, setErrorEditPago] = useState('');
+  const [mensajePagoGuardado, setMensajePagoGuardado] = useState('');
 
   const [editPrecioId, setEditPrecioId] = useState<EntityId | null>(null);
   const [editPrecioValor, setEditPrecioValor] = useState('');
@@ -254,12 +322,125 @@ export function PanelDuenoView({
     }
   }
 
+  async function manejarSeleccionarQr(
+    e: ChangeEvent<HTMLInputElement>,
+    modo: 'crear' | 'editar',
+  ) {
+    const archivo = e.target.files?.[0];
+    if (!archivo) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(archivo.type)) {
+      if (modo === 'crear') {
+        setErrorForm('Sube la imagen del QR en formato JPG, PNG o WebP.');
+      } else {
+        setErrorEditPago('Sube la imagen del QR en formato JPG, PNG o WebP.');
+      }
+      return;
+    }
+    if (modo === 'crear') {
+      setErrorForm('');
+      setProcesandoQr(true);
+    } else {
+      setErrorEditPago('');
+      setProcesandoEditQr(true);
+    }
+    try {
+      const dataUrl = await comprimirQrAWebDataUrl(archivo);
+      if (modo === 'crear') {
+        setPagoQrUrl(dataUrl);
+        setNombreArchivoQr(archivo.name);
+      } else {
+        setEditPagoQrUrl(dataUrl);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo cargar la imagen QR.';
+      if (modo === 'crear') setErrorForm(msg);
+      else setErrorEditPago(msg);
+    } finally {
+      if (modo === 'crear') setProcesandoQr(false);
+      else setProcesandoEditQr(false);
+    }
+  }
+
+  function abrirEditorPagoCancha(cancha: Cancha) {
+    if (editPagoId === cancha.id) {
+      setEditPagoId(null);
+      setErrorEditPago('');
+      return;
+    }
+    setEditPagoId(cancha.id);
+    setEditPagoTitular(cancha.pagoTitular || usuario?.nombre || '');
+    setEditPagoYape(cancha.pagoYape || '');
+    setEditPagoPlin(cancha.pagoPlin || '');
+    setEditPagoCuenta(cancha.pagoCuenta || '');
+    setEditPagoQrUrl(cancha.pagoQrUrl || '');
+    setEditPagoAceptaEfectivo(cancha.pagoAceptaEfectivo);
+    setEditPagoInstrucciones(cancha.pagoInstrucciones || '');
+    setErrorEditPago('');
+    setMensajePagoGuardado('');
+  }
+
+  async function manejarGuardarPagoCancha(e: FormEvent, canchaId: EntityId) {
+    e.preventDefault();
+    if (!usuario) return;
+    if (
+      !editPagoYape.trim() &&
+      !editPagoPlin.trim() &&
+      !editPagoCuenta.trim() &&
+      !editPagoQrUrl.trim() &&
+      !editPagoAceptaEfectivo
+    ) {
+      setErrorEditPago(
+        'Activa al menos un medio de pago (Yape, Plin, QR, cuenta bancaria o efectivo).',
+      );
+      return;
+    }
+    setErrorEditPago('');
+    setGuardandoPago(true);
+    try {
+      const payload = {
+        pagoTitular: editPagoTitular.trim(),
+        pagoYape: editPagoYape.trim(),
+        pagoPlin: editPagoPlin.trim(),
+        pagoCuenta: editPagoCuenta.trim(),
+        pagoQrUrl: editPagoQrUrl.trim(),
+        pagoAceptaEfectivo: editPagoAceptaEfectivo,
+        pagoInstrucciones: editPagoInstrucciones.trim(),
+      };
+      if (usarApiLocal && authToken && typeof canchaId === 'number') {
+        await actualizarCancha(authToken, canchaId, payload);
+      } else {
+        await actualizarCanchaCloud(String(canchaId), payload);
+      }
+      setEditPagoId(null);
+      setMensajePagoGuardado('Medios de cobro actualizados. Los clientes ya pueden verlos al reservar.');
+      await onRecargar();
+    } catch (err) {
+      setErrorEditPago(
+        err instanceof Error ? err.message : 'No se pudieron guardar los medios de pago.',
+      );
+    } finally {
+      setGuardandoPago(false);
+    }
+  }
+
   async function manejarCrearCancha(e: FormEvent) {
     e.preventDefault();
     if (!usuario) return;
     if (!puedePublicar) {
       setErrorForm(
         'Necesitas la insignia de verificación del administrador antes de poder publicar un campo de grass.',
+      );
+      return;
+    }
+    if (
+      !pagoYape.trim() &&
+      !pagoPlin.trim() &&
+      !pagoCuenta.trim() &&
+      !pagoQrUrl.trim() &&
+      !pagoAceptaEfectivo
+    ) {
+      setErrorForm(
+        'Configura al menos un método de pago (Yape, Plin, QR, cuenta bancaria o efectivo) para que tus clientes puedan pagar.',
       );
       return;
     }
@@ -276,6 +457,13 @@ export function PanelDuenoView({
         descripcion,
         servicios,
         imagenUrl,
+        pagoTitular: pagoTitular.trim(),
+        pagoYape: pagoYape.trim(),
+        pagoPlin: pagoPlin.trim(),
+        pagoCuenta: pagoCuenta.trim(),
+        pagoQrUrl: pagoQrUrl.trim(),
+        pagoAceptaEfectivo,
+        pagoInstrucciones: pagoInstrucciones.trim(),
       };
       if (usarApiLocal && authToken) {
         await registrarCanchaDueno(authToken, payload);
@@ -287,6 +475,9 @@ export function PanelDuenoView({
       setDescripcion('');
       setNombreArchivoFoto('');
       setImagenUrl(IMAGENES_CANCHAS[0].url);
+      setPagoQrUrl('');
+      setNombreArchivoQr('');
+      setPagoInstrucciones('');
       setMostrarFormulario(false);
       await onRecargar();
     } catch (err) {
@@ -984,6 +1175,11 @@ export function PanelDuenoView({
                           <div className="capitalize text-stone-500">
                             {r.pago?.estado || 'pendiente'}
                           </div>
+                          {r.pago?.referencia && r.pago.referencia !== 'PAGO EN CANCHA' && (
+                            <div className="mt-0.5 font-mono text-[11px] text-stone-500">
+                              Op: {r.pago.referencia}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-semibold text-stone-950 tabular-nums whitespace-nowrap">
                           S/ {r.montoTotal.toFixed(2)}
@@ -1252,6 +1448,152 @@ export function PanelDuenoView({
             </div>
           </div>
 
+          {/* Configuración de Métodos de Cobro para Clientes */}
+          <div className="border-t border-stone-200 pt-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 font-display text-base font-bold text-stone-950">
+                  <Wallet className="h-4 w-4 text-emerald-700" />
+                  Métodos de cobro para clientes
+                </h3>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  Agrega tu número Yape, Plin, imagen QR o cuenta bancaria para que el cliente pueda
+                  pagar al separar su turno.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <div className="space-y-3 lg:col-span-8">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Titular / Negocio
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={pagoTitular}
+                      onChange={(e) => setPagoTitular(e.target.value)}
+                      placeholder="Ej. Complejo Wari SAC"
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Número Yape
+                    </label>
+                    <input
+                      type="tel"
+                      maxLength={30}
+                      value={pagoYape}
+                      onChange={(e) => setPagoYape(e.target.value)}
+                      placeholder="Ej. 966 123 456"
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Número Plin
+                    </label>
+                    <input
+                      type="tel"
+                      maxLength={30}
+                      value={pagoPlin}
+                      onChange={(e) => setPagoPlin(e.target.value)}
+                      placeholder="Ej. 966 123 456"
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Cuenta bancaria / CCI (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={180}
+                      value={pagoCuenta}
+                      onChange={(e) => setPagoCuenta(e.target.value)}
+                      placeholder="Ej. BCP 220-12345678-0-99"
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Nota para el cliente (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={pagoInstrucciones}
+                      onChange={(e) => setPagoInstrucciones(e.target.value)}
+                      placeholder="Ej. Envía tu captura o código de operación al reservar."
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-xs focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
+                  <input
+                    type="checkbox"
+                    checked={pagoAceptaEfectivo}
+                    onChange={(e) => setPagoAceptaEfectivo(e.target.checked)}
+                    className="h-4 w-4 rounded border-stone-300 text-emerald-700 focus:ring-emerald-700"
+                  />
+                  <span>Aceptar también pago en efectivo al llegar a la cancha</span>
+                </label>
+              </div>
+
+              {/* Subida de QR de cobro */}
+              <div className="space-y-2.5 lg:col-span-4">
+                <span className="block text-xs font-semibold text-stone-700">
+                  Código QR (Yape / Plin)
+                </span>
+                {pagoQrUrl ? (
+                  <div className="flex items-center gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
+                    <img
+                      src={pagoQrUrl}
+                      alt="Código QR de cobro"
+                      referrerPolicy="no-referrer"
+                      className="h-20 w-20 shrink-0 rounded-lg border border-stone-200 bg-white object-contain p-1"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="truncate text-xs font-medium text-stone-700">
+                        {nombreArchivoQr || 'QR cargado'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPagoQrUrl('');
+                          setNombreArchivoQr('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Quitar QR
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-3 py-5 text-center text-xs font-semibold text-stone-700 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40">
+                    <QrCode className="h-5 w-5 text-emerald-700" />
+                    <span>{procesandoQr ? 'Procesando QR...' : 'Subir imagen de tu QR'}</span>
+                    <span className="text-[11px] font-normal text-stone-500">JPG, PNG o WebP</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => void manejarSeleccionarQr(e, 'crear')}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="flex justify-end gap-3 border-t border-stone-100 pt-4">
             <button
               type="button"
@@ -1262,7 +1604,7 @@ export function PanelDuenoView({
             </button>
             <button
               type="submit"
-              disabled={guardando || procesandoFoto}
+              disabled={guardando || procesandoFoto || procesandoQr}
               className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
             >
               {guardando ? 'Guardando...' : 'Publicar Grass'}
@@ -1273,9 +1615,16 @@ export function PanelDuenoView({
 
       {/* Mis Canchas y Horarios por Día de la Semana */}
       <section className="space-y-4">
-        <h2 className="font-display text-xl font-bold text-stone-950">
-          Mis Canchas y Horarios por Día
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-xl font-bold text-stone-950">
+            Mis Canchas y Horarios por Día
+          </h2>
+          {mensajePagoGuardado && (
+            <span role="status" className="text-xs font-semibold text-emerald-800">
+              {mensajePagoGuardado}
+            </span>
+          )}
+        </div>
 
         {cargando ? (
           <div className="h-32 animate-pulse rounded-xl border border-stone-200 bg-white" />
@@ -1283,124 +1632,334 @@ export function PanelDuenoView({
           <div className="rounded-xl border border-stone-200 bg-white p-8 text-center">
             <p className="text-sm text-stone-600">
               Aún no has registrado ningún campo deportivo. Haz clic en «Registrar Nuevo Grass»
-              para publicar el primero con su foto y horarios.
+              para publicar el primero con su foto, medios de pago y horarios.
             </p>
           </div>
         ) : (
           <div className="space-y-5">
-            {canchas.map((cancha) => (
-              <div
-                key={cancha.id}
-                className="rounded-xl border border-stone-200 bg-white p-5 space-y-5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex items-start gap-4">
-                    {cancha.imagenUrl && (
-                      <img
-                        src={cancha.imagenUrl}
-                        alt={cancha.nombre}
-                        referrerPolicy="no-referrer"
-                        className="hidden h-20 w-28 shrink-0 rounded-lg border border-stone-200 object-cover sm:block"
-                      />
-                    )}
-                    <div>
-                      <p className="text-xs font-medium text-stone-500">
-                        {cancha.ciudad} · {cancha.distrito} · {cancha.tipoFutbol}
-                      </p>
-                      <h3 className="mt-0.5 font-display text-lg font-bold text-stone-950">
-                        {cancha.nombre}
-                      </h3>
-                      <p className="text-xs text-stone-500">{cancha.direccion}</p>
+            {canchas.map((cancha) => {
+              const resumenPagos = cancha.resumenMetodosPago();
+              const editandoPagosEsta = editPagoId === cancha.id;
+              return (
+                <div
+                  key={cancha.id}
+                  className="rounded-xl border border-stone-200 bg-white p-5 space-y-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="flex items-start gap-4">
+                      {cancha.imagenUrl && (
+                        <img
+                          src={cancha.imagenUrl}
+                          alt={cancha.nombre}
+                          referrerPolicy="no-referrer"
+                          className="hidden h-20 w-28 shrink-0 rounded-lg border border-stone-200 object-cover sm:block"
+                        />
+                      )}
+                      <div>
+                        <p className="text-xs font-medium text-stone-500">
+                          {cancha.ciudad} · {cancha.distrito} · {cancha.tipoFutbol}
+                        </p>
+                        <h3 className="mt-0.5 font-display text-lg font-bold text-stone-950">
+                          {cancha.nombre}
+                        </h3>
+                        <p className="text-xs text-stone-500">{cancha.direccion}</p>
+                        <p className="mt-1.5 text-xs text-stone-600">
+                          <span className="font-semibold text-stone-800">Medios de cobro: </span>
+                          {cancha.tieneMetodosDigitales() ? (
+                            <span>
+                              {resumenPagos.join(' · ')}
+                              {cancha.pagoYape ? ` (Yape: ${cancha.pagoYape})` : ''}
+                            </span>
+                          ) : (
+                            <span className="font-medium text-amber-800">
+                              Solo efectivo · Agrega Yape, Plin o QR para recibir pagos al instante
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => abrirEditorPagoCancha(cancha)}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          editandoPagosEsta
+                            ? 'border-emerald-700 bg-emerald-700 text-white'
+                            : cancha.tieneMetodosDigitales()
+                              ? 'border-stone-200 bg-white text-stone-800 hover:bg-stone-50'
+                              : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        }`}
+                      >
+                        <Wallet className="h-3.5 w-3.5" />
+                        <span>{cancha.tieneMetodosDigitales() ? 'Medios de pago' : 'Agregar Yape / QR'}</span>
+                      </button>
+
+                      {editPrecioId === cancha.id ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            value={editPrecioValor}
+                            onChange={(e) => setEditPrecioValor(e.target.value)}
+                            className="w-24 rounded-md border border-stone-300 px-2 py-1 font-mono text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => manejarGuardarPrecio(cancha.id)}
+                            className="rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white"
+                          >
+                            Guardar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditPrecioId(cancha.id);
+                            setEditPrecioValor(String(cancha.precioHora));
+                          }}
+                          className="rounded-md border border-stone-200 px-3 py-1.5 font-mono text-sm font-semibold text-stone-900 hover:border-stone-300 tabular-nums"
+                        >
+                          S/ {cancha.precioHora.toFixed(2)} / h · Editar
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={cancha.estado !== 'activa' && !puedePublicar}
+                        onClick={() => manejarEstadoCancha(cancha)}
+                        title={
+                          cancha.estado !== 'activa' && !puedePublicar
+                            ? 'Necesitas la insignia de verificación del administrador para activar'
+                            : undefined
+                        }
+                        className={`rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                          cancha.estado === 'activa'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-stone-300 bg-stone-100 text-stone-700'
+                        }`}
+                      >
+                        {cancha.estado === 'activa' ? 'Activa' : 'Inactiva'}
+                      </button>
+
+                      {confirmEliminarCanchaId === cancha.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => manejarEliminarCancha(cancha.id)}
+                            className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                          >
+                            Confirmar borrado
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmEliminarCanchaId(null)}
+                            className="rounded-md border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmEliminarCanchaId(cancha.id)}
+                          className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                        >
+                          Eliminar
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {editPrecioId === cancha.id ? (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          value={editPrecioValor}
-                          onChange={(e) => setEditPrecioValor(e.target.value)}
-                          className="w-24 rounded-md border border-stone-300 px-2 py-1 font-mono text-sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => manejarGuardarPrecio(cancha.id)}
-                          className="rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white"
-                        >
-                          Guardar
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditPrecioId(cancha.id);
-                          setEditPrecioValor(String(cancha.precioHora));
-                        }}
-                        className="rounded-md border border-stone-200 px-3 py-1.5 font-mono text-sm font-semibold text-stone-900 hover:border-stone-300 tabular-nums"
-                      >
-                        S/ {cancha.precioHora.toFixed(2)} / h · Editar
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={cancha.estado !== 'activa' && !puedePublicar}
-                      onClick={() => manejarEstadoCancha(cancha)}
-                      title={
-                        cancha.estado !== 'activa' && !puedePublicar
-                          ? 'Necesitas la insignia de verificación del administrador para activar'
-                          : undefined
-                      }
-                      className={`rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
-                        cancha.estado === 'activa'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                          : 'border-stone-300 bg-stone-100 text-stone-700'
-                      }`}
+                  {editandoPagosEsta && (
+                    <form
+                      onSubmit={(e) => void manejarGuardarPagoCancha(e, cancha.id)}
+                      className="border-t border-stone-200 pt-5 space-y-4"
                     >
-                      {cancha.estado === 'activa' ? 'Activa' : 'Inactiva'}
-                    </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="font-display text-base font-bold text-stone-950">
+                            Configurar cobro de {cancha.nombre}
+                          </h4>
+                          <p className="text-xs text-stone-500">
+                            Los clientes verán estos números o tu código QR dentro de la ventana de
+                            reserva.
+                          </p>
+                        </div>
+                      </div>
 
-                    {confirmEliminarCanchaId === cancha.id ? (
-                      <div className="inline-flex items-center gap-1.5">
+                      {errorEditPago && (
+                        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                          {errorEditPago}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                        <div className="space-y-3 lg:col-span-8">
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-stone-700">
+                                Titular / Negocio
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={120}
+                                value={editPagoTitular}
+                                onChange={(e) => setEditPagoTitular(e.target.value)}
+                                placeholder="Nombre que aparece al pagar"
+                                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-stone-700">
+                                Número Yape
+                              </label>
+                              <input
+                                type="tel"
+                                maxLength={30}
+                                value={editPagoYape}
+                                onChange={(e) => setEditPagoYape(e.target.value)}
+                                placeholder="Ej. 966 123 456"
+                                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm focus:border-emerald-700 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-stone-700">
+                                Número Plin
+                              </label>
+                              <input
+                                type="tel"
+                                maxLength={30}
+                                value={editPagoPlin}
+                                onChange={(e) => setEditPagoPlin(e.target.value)}
+                                placeholder="Ej. 966 123 456"
+                                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm focus:border-emerald-700 focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div>
+                              <label className="block text-xs font-semibold text-stone-700">
+                                Cuenta bancaria / CCI
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={180}
+                                value={editPagoCuenta}
+                                onChange={(e) => setEditPagoCuenta(e.target.value)}
+                                placeholder="Ej. BCP 220-12345678-0-99"
+                                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs focus:border-emerald-700 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-stone-700">
+                                Instrucciones adicionales
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={editPagoInstrucciones}
+                                onChange={(e) => setEditPagoInstrucciones(e.target.value)}
+                                placeholder="Ej. Ingresa tu código de operación al confirmar"
+                                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-xs focus:border-emerald-700 focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
+                            <input
+                              type="checkbox"
+                              checked={editPagoAceptaEfectivo}
+                              onChange={(e) => setEditPagoAceptaEfectivo(e.target.checked)}
+                              className="h-4 w-4 rounded border-stone-300 text-emerald-700 focus:ring-emerald-700"
+                            />
+                            <span>Aceptar pago en efectivo al llegar a la cancha</span>
+                          </label>
+                        </div>
+
+                        <div className="space-y-2 lg:col-span-4">
+                          <span className="block text-xs font-semibold text-stone-700">
+                            Imagen QR (Yape / Plin)
+                          </span>
+                          {editPagoQrUrl ? (
+                            <div className="flex items-center gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
+                              <img
+                                src={editPagoQrUrl}
+                                alt={`QR de ${cancha.nombre}`}
+                                referrerPolicy="no-referrer"
+                                className="h-20 w-20 shrink-0 rounded-lg border border-stone-200 bg-white object-contain p-1"
+                              />
+                              <div className="space-y-1.5">
+                                <label className="block cursor-pointer text-xs font-semibold text-emerald-800 hover:underline">
+                                  Cambiar QR
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    onChange={(e) => void manejarSeleccionarQr(e, 'editar')}
+                                    className="sr-only"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditPagoQrUrl('')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:underline"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  Quitar QR
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <label className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-3 py-4 text-center text-xs font-semibold text-stone-700 hover:border-emerald-700 hover:bg-emerald-50/40">
+                              <QrCode className="h-5 w-5 text-emerald-700" />
+                              <span>
+                                {procesandoEditQr ? 'Procesando QR...' : 'Subir imagen QR'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                onChange={(e) => void manejarSeleccionarQr(e, 'editar')}
+                                className="sr-only"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => manejarEliminarCancha(cancha.id)}
-                          className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-                        >
-                          Confirmar borrado
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmEliminarCanchaId(null)}
-                          className="rounded-md border border-stone-300 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                          onClick={() => {
+                            setEditPagoId(null);
+                            setErrorEditPago('');
+                          }}
+                          className="rounded-lg border border-stone-300 px-3.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
                         >
                           Cancelar
                         </button>
+                        <button
+                          type="submit"
+                          disabled={guardandoPago || procesandoEditQr}
+                          className="rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                        >
+                          {guardandoPago ? 'Guardando...' : 'Guardar medios de pago'}
+                        </button>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmEliminarCanchaId(cancha.id)}
-                        className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
-                      >
-                        Eliminar
-                      </button>
-                    )}
-                  </div>
-                </div>
+                    </form>
+                  )}
 
-                <HorarioSemanalEditor
-                  canchaId={cancha.id}
-                  horarios={cancha.horarios}
-                  onAgregarTurnoUnico={manejarAgregarTurnoUnico}
-                  onAgregarJornadaLote={manejarAgregarJornadaLote}
-                  onAlternarHorario={manejarAlternarHorario}
-                  onEliminarHorario={manejarEliminarHorario}
-                />
-              </div>
-            ))}
+                  <HorarioSemanalEditor
+                    canchaId={cancha.id}
+                    horarios={cancha.horarios}
+                    onAgregarTurnoUnico={manejarAgregarTurnoUnico}
+                    onAgregarJornadaLote={manejarAgregarJornadaLote}
+                    onAlternarHorario={manejarAlternarHorario}
+                    onEliminarHorario={manejarEliminarHorario}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

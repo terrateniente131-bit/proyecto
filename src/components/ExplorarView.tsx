@@ -608,6 +608,10 @@ export function ExplorarView({
                         <p className="mt-2.5 text-xs text-stone-500">
                           {cancha.listaServicios().join(' · ')}
                         </p>
+                        <p className="mt-1.5 text-xs text-stone-600">
+                          <span className="font-semibold text-stone-700">Pagos:</span>{' '}
+                          {cancha.resumenMetodosPago().join(' · ') || 'Efectivo en cancha'}
+                        </p>
 
                         {/* Horario amigable agrupado por Mañana / Tarde / Noche */}
                         <div className="mt-4 border-t border-stone-100 pt-3.5 space-y-2.5">

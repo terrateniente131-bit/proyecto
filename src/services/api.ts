@@ -265,6 +265,13 @@ export async function registrarCanchaDueno(
     descripcion: string;
     servicios: string;
     imagenUrl: string;
+    pagoTitular?: string;
+    pagoYape?: string;
+    pagoPlin?: string;
+    pagoCuenta?: string;
+    pagoQrUrl?: string;
+    pagoAceptaEfectivo?: boolean;
+    pagoInstrucciones?: string;
   },
 ): Promise<Cancha> {
   const data = await requestJson<{ cancha: CanchaProps }>(
@@ -278,7 +285,19 @@ export async function registrarCanchaDueno(
 export async function actualizarCancha(
   token: string,
   canchaId: number,
-  payload: { precioHora?: number; descripcion?: string; servicios?: string; estado?: EstadoCancha },
+  payload: {
+    precioHora?: number;
+    descripcion?: string;
+    servicios?: string;
+    estado?: EstadoCancha;
+    pagoTitular?: string;
+    pagoYape?: string;
+    pagoPlin?: string;
+    pagoCuenta?: string;
+    pagoQrUrl?: string;
+    pagoAceptaEfectivo?: boolean;
+    pagoInstrucciones?: string;
+  },
 ): Promise<void> {
   await requestJson(
     `/api/canchas/${canchaId}`,

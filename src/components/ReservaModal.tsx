@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { CheckCircle2, MapPin, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, MapPin, Maximize2, Minimize2, QrCode, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
   Cancha,
@@ -37,12 +37,7 @@ interface ReservaModalProps {
   onReservaExitosa: (mensaje?: string) => void;
 }
 
-const METODOS_PAGO: Array<{ id: MetodoPago; detalle: string }> = [
-  { id: 'Yape', detalle: 'Al instante' },
-  { id: 'Plin', detalle: 'Al instante' },
-  { id: 'Tarjeta', detalle: 'Débito / crédito' },
-  { id: 'Efectivo', detalle: 'Pagas al llegar' },
-];
+// Los métodos disponibles se calculan dinámicamente según lo que configuró el dueño en la cancha.
 
 export function ReservaModal({
   canchaInicial,
@@ -70,6 +65,50 @@ export function ReservaModal({
   const [error, setError] = useState('');
   const [reservasConfirmadas, setReservasConfirmadas] = useState<Reserva[]>([]);
   const [imagenFallida, setImagenFallida] = useState(false);
+  const [qrFallido, setQrFallido] = useState(false);
+  const [ampliarQr, setAmpliarQr] = useState(false);
+  const [copiadoCampo, setCopiadoCampo] = useState('');
+
+  const metodosDisponibles = useMemo(() => {
+    if (!canchaDetalle) return [];
+    const lista: Array<{ id: MetodoPago; titulo: string; detalle: string }> = [];
+    if (canchaDetalle.aceptaMetodo('Yape')) {
+      lista.push({
+        id: 'Yape',
+        titulo: 'Yape',
+        detalle: canchaDetalle.pagoYape || 'Pago con QR',
+      });
+    }
+    if (canchaDetalle.aceptaMetodo('Plin')) {
+      lista.push({
+        id: 'Plin',
+        titulo: 'Plin',
+        detalle: canchaDetalle.pagoPlin || 'Pago con QR',
+      });
+    }
+    if (canchaDetalle.aceptaMetodo('Tarjeta')) {
+      lista.push({
+        id: 'Tarjeta',
+        titulo: 'Transferencia / Tarjeta',
+        detalle: 'Cuenta / CCI',
+      });
+    }
+    if (canchaDetalle.aceptaMetodo('Efectivo')) {
+      lista.push({
+        id: 'Efectivo',
+        titulo: 'Efectivo',
+        detalle: 'Pagas al llegar',
+      });
+    }
+    return lista;
+  }, [canchaDetalle]);
+
+  useEffect(() => {
+    if (metodosDisponibles.length === 0) return;
+    if (!metodosDisponibles.some((m) => m.id === metodoPago)) {
+      setMetodoPago(metodosDisponibles[0].id);
+    }
+  }, [metodosDisponibles, metodoPago]);
 
   useEffect(() => {
     if (!canchaInicial) return;
@@ -78,8 +117,12 @@ export function ReservaModal({
     setOcupadosSemana([]);
     setSeleccionados([]);
     setReservasConfirmadas([]);
+    setReferencia('');
     setError('');
     setImagenFallida(false);
+    setQrFallido(false);
+    setAmpliarQr(false);
+    setCopiadoCampo('');
   }, [canchaInicial]);
 
   useEffect(() => {
@@ -152,6 +195,19 @@ export function ReservaModal({
   }, [canchaInicial, fechaBase, horarioPreseleccionadoId, refreshSignal]);
 
   if (!canchaInicial || !canchaDetalle) return null;
+
+  async function copiarDato(campo: string, valor: string) {
+    if (!valor) return;
+    try {
+      await navigator.clipboard?.writeText(valor);
+      setCopiadoCampo(campo);
+      setTimeout(() => {
+        setCopiadoCampo((actual) => (actual === campo ? '' : actual));
+      }, 2200);
+    } catch {
+      // Silencio si el navegador bloquea el portapapeles
+    }
+  }
 
   function manejarToggleSeleccion(slot: SlotSeleccionado) {
     setError('');
@@ -382,12 +438,20 @@ export function ReservaModal({
                 </div>
               )}
 
-              <div>
-                <span className="block text-xs font-semibold text-stone-700">
-                  ¿Cómo prefieres pagar?
-                </span>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {METODOS_PAGO.map((m) => (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="block text-xs font-semibold text-stone-700">
+                    ¿Cómo prefieres pagar?
+                  </span>
+                  {canchaDetalle.pagoTitular && (
+                    <span className="text-xs text-stone-500">
+                      Titular: <strong className="text-stone-800">{canchaDetalle.pagoTitular}</strong>
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {metodosDisponibles.map((m) => (
                     <button
                       key={m.id}
                       type="button"
@@ -398,28 +462,202 @@ export function ReservaModal({
                           : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
                       }`}
                     >
-                      <div className="text-sm font-semibold">{m.id}</div>
-                      <div className="text-[11px] text-stone-500">{m.detalle}</div>
+                      <div className="text-sm font-semibold">{m.titulo}</div>
+                      <div className="truncate font-mono text-[11px] text-stone-500 tabular-nums">
+                        {m.detalle}
+                      </div>
                     </button>
                   ))}
                 </div>
 
+                {!canchaDetalle.tieneMetodosDigitales() && (
+                  <p className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-600">
+                    El dueño aún no ha configurado Yape, Plin ni QR para esta cancha; por ahora solo
+                    acepta pago en efectivo al llegar.
+                  </p>
+                )}
+
                 {metodoPago !== 'Efectivo' && (
-                  <div className="mt-3">
-                    <label
-                      htmlFor="reserva-ref"
-                      className="block text-xs font-medium text-stone-600"
-                    >
-                      Código de operación (si ya realizaste el envío, opcional)
-                    </label>
-                    <input
-                      id="reserva-ref"
-                      type="text"
-                      value={referencia}
-                      onChange={(e) => setReferencia(e.target.value)}
-                      placeholder="Ej. 00459182"
-                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 focus:border-emerald-700 focus:outline-none"
-                    />
+                  <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/70 pb-2.5">
+                      <span className="text-xs font-semibold text-emerald-950">
+                        Datos del dueño para pagar con {metodoPago === 'Tarjeta' ? 'Transferencia' : metodoPago}
+                      </span>
+                      <span className="font-mono text-sm font-bold text-emerald-900 tabular-nums">
+                        {seleccionados.length > 0
+                          ? `Total: S/ ${totalPagar.toFixed(2)}`
+                          : `S/ ${canchaDetalle.precioHora.toFixed(2)} / hora`}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 sm:items-start">
+                      <div
+                        className={`space-y-2.5 ${
+                          canchaDetalle.pagoQrUrl && !qrFallido && (metodoPago === 'Yape' || metodoPago === 'Plin')
+                            ? 'sm:col-span-7'
+                            : 'sm:col-span-12'
+                        }`}
+                      >
+                        {canchaDetalle.pagoTitular && (
+                          <div className="text-xs text-stone-600">
+                            A nombre de:{' '}
+                            <span className="font-semibold text-stone-900">
+                              {canchaDetalle.pagoTitular}
+                            </span>
+                          </div>
+                        )}
+
+                        {metodoPago === 'Yape' && canchaDetalle.pagoYape && (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2">
+                            <div>
+                              <span className="block text-[11px] font-medium text-stone-500">
+                                Número Yape
+                              </span>
+                              <span className="font-mono text-base font-bold text-stone-950 tabular-nums">
+                                {canchaDetalle.pagoYape}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => copiarDato('yape', canchaDetalle.pagoYape)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                            >
+                              {copiadoCampo === 'yape' ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-700" />
+                                  Copiado
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  Copiar número
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {metodoPago === 'Plin' && canchaDetalle.pagoPlin && (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2">
+                            <div>
+                              <span className="block text-[11px] font-medium text-stone-500">
+                                Número Plin
+                              </span>
+                              <span className="font-mono text-base font-bold text-stone-950 tabular-nums">
+                                {canchaDetalle.pagoPlin}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => copiarDato('plin', canchaDetalle.pagoPlin)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                            >
+                              {copiadoCampo === 'plin' ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-700" />
+                                  Copiado
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  Copiar número
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {metodoPago === 'Tarjeta' && canchaDetalle.pagoCuenta && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2">
+                            <div className="min-w-0">
+                              <span className="block text-[11px] font-medium text-stone-500">
+                                Cuenta bancaria / CCI
+                              </span>
+                              <span className="block break-all font-mono text-sm font-bold text-stone-950 tabular-nums">
+                                {canchaDetalle.pagoCuenta}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => copiarDato('cuenta', canchaDetalle.pagoCuenta)}
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                            >
+                              {copiadoCampo === 'cuenta' ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-700" />
+                                  Copiado
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  Copiar cuenta
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {canchaDetalle.pagoInstrucciones && (
+                          <p className="rounded-lg border border-emerald-200/80 bg-white/80 px-3 py-2 text-xs leading-relaxed text-stone-700">
+                            {canchaDetalle.pagoInstrucciones}
+                          </p>
+                        )}
+                      </div>
+
+                      {canchaDetalle.pagoQrUrl &&
+                        !qrFallido &&
+                        (metodoPago === 'Yape' || metodoPago === 'Plin') && (
+                          <div className="flex flex-col items-center rounded-xl border border-stone-200 bg-white p-3 sm:col-span-5">
+                            <span className="mb-2 inline-flex items-center gap-1 text-[11px] font-semibold text-stone-600">
+                              <QrCode className="h-3.5 w-3.5 text-emerald-700" />
+                              Escanea el QR del dueño
+                            </span>
+                            <img
+                              src={canchaDetalle.pagoQrUrl}
+                              alt={`QR de pago de ${canchaDetalle.nombre}`}
+                              referrerPolicy="no-referrer"
+                              onError={() => setQrFallido(true)}
+                              className={`rounded-lg border border-stone-100 bg-white object-contain transition-all ${
+                                ampliarQr ? 'h-64 w-64' : 'h-32 w-32'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setAmpliarQr((prev) => !prev)}
+                              className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:text-emerald-950"
+                            >
+                              {ampliarQr ? (
+                                <>
+                                  <Minimize2 className="h-3.5 w-3.5" />
+                                  Reducir QR
+                                </>
+                              ) : (
+                                <>
+                                  <Maximize2 className="h-3.5 w-3.5" />
+                                  Ampliar QR
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="reserva-ref"
+                        className="block text-xs font-medium text-stone-700"
+                      >
+                        Luego de transferir, ingresa tu N° de operación (opcional pero recomendado)
+                      </label>
+                      <input
+                        id="reserva-ref"
+                        type="text"
+                        value={referencia}
+                        onChange={(e) => setReferencia(e.target.value)}
+                        placeholder="Ej. 00459182"
+                        className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-sm text-stone-900 focus:border-emerald-700 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 )}
               </div>

@@ -150,6 +150,40 @@
           "type": "string",
           "enum": ["activa", "pendiente", "inactiva"]
         },
+        "pagoTitular": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nombre del titular o complejo para Yape, Plin o transferencia"
+        },
+        "pagoYape": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Número de celular registrado en Yape"
+        },
+        "pagoPlin": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Número de celular registrado en Plin"
+        },
+        "pagoCuenta": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Número de cuenta bancaria o CCI"
+        },
+        "pagoQrUrl": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Imagen del código QR de pago en formato data URL"
+        },
+        "pagoAceptaEfectivo": {
+          "type": "boolean",
+          "description": "Indica si el complejo acepta pagos en efectivo al llegar"
+        },
+        "pagoInstrucciones": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Indicaciones adicionales del dueño para confirmar el pago"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

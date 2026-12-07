@@ -1054,6 +1054,13 @@ interface CanchaRow {
   servicios: string;
   imagen_url: string;
   estado: EstadoCancha;
+  pago_titular?: string;
+  pago_yape?: string;
+  pago_plin?: string;
+  pago_cuenta?: string;
+  pago_qr_url?: string;
+  pago_acepta_efectivo?: number;
+  pago_instrucciones?: string;
 }
 
 interface HorarioRow {
@@ -1081,6 +1088,13 @@ function construirCancha(row: CanchaRow, horariosRows: HorarioRow[] = []): Canch
     servicios: row.servicios,
     imagenUrl: row.imagen_url,
     estado: row.estado,
+    pagoTitular: row.pago_titular || '',
+    pagoYape: row.pago_yape || '',
+    pagoPlin: row.pago_plin || '',
+    pagoCuenta: row.pago_cuenta || '',
+    pagoQrUrl: row.pago_qr_url || '',
+    pagoAceptaEfectivo: row.pago_acepta_efectivo !== 0,
+    pagoInstrucciones: row.pago_instrucciones || '',
     horarios: horariosRows.map((h) => ({
       id: h.id,
       canchaId: h.cancha_id,
@@ -1106,6 +1120,14 @@ function esImagenValida(url: unknown): url is string {
     return true;
   }
   return false;
+}
+
+function esQrImagenValida(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  if (url === '') return true;
+  return (
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url) && url.length <= 350_000
+  );
 }
 
 app.get('/api/canchas', (req, res) => {
@@ -1190,6 +1212,13 @@ app.get('/api/canchas', (req, res) => {
       servicios: r.servicios,
       imagenUrl: r.imagen_url,
       estado: r.estado,
+      pagoTitular: r.pago_titular || '',
+      pagoYape: r.pago_yape || '',
+      pagoPlin: r.pago_plin || '',
+      pagoCuenta: r.pago_cuenta || '',
+      pagoQrUrl: r.pago_qr_url || '',
+      pagoAceptaEfectivo: r.pago_acepta_efectivo !== 0,
+      pagoInstrucciones: r.pago_instrucciones || '',
       horarios: canchaHorarios,
     });
   });
@@ -1283,6 +1312,13 @@ app.get('/api/canchas/:id/disponibilidad', (req, res) => {
     servicios: canchaRow.servicios,
     imagenUrl: canchaRow.imagen_url,
     estado: canchaRow.estado,
+    pagoTitular: canchaRow.pago_titular || '',
+    pagoYape: canchaRow.pago_yape || '',
+    pagoPlin: canchaRow.pago_plin || '',
+    pagoCuenta: canchaRow.pago_cuenta || '',
+    pagoQrUrl: canchaRow.pago_qr_url || '',
+    pagoAceptaEfectivo: canchaRow.pago_acepta_efectivo !== 0,
+    pagoInstrucciones: canchaRow.pago_instrucciones || '',
     horarios: horariosRows.map((h) => ({
       id: h.id,
       canchaId: h.cancha_id,
@@ -1433,6 +1469,24 @@ app.post('/api/reservas', requireAuth, (req: AuthRequest, res) => {
         throw new Error('CANCHA_NO_DISPONIBLE');
       }
 
+      const aceptaEfectivo = canchaRow.pago_acepta_efectivo !== 0;
+      const tieneYape = Boolean(canchaRow.pago_yape?.trim() || canchaRow.pago_qr_url?.trim());
+      const tienePlin = Boolean(canchaRow.pago_plin?.trim() || canchaRow.pago_qr_url?.trim());
+      const tieneCuenta = Boolean(canchaRow.pago_cuenta?.trim());
+
+      if (metodo === 'Efectivo' && !aceptaEfectivo) {
+        throw new Error('EFECTIVO_NO_ACEPTADO');
+      }
+      if (metodo === 'Yape' && !tieneYape) {
+        throw new Error('METODO_NO_HABILITADO');
+      }
+      if (metodo === 'Plin' && !tienePlin) {
+        throw new Error('METODO_NO_HABILITADO');
+      }
+      if (metodo === 'Tarjeta' && !tieneCuenta) {
+        throw new Error('METODO_NO_HABILITADO');
+      }
+
       const horarioRow = db
         .prepare('SELECT * FROM horarios WHERE id = ? AND cancha_id = ?')
         .get(Number(horarioId), Number(canchaId)) as HorarioRow | undefined;
@@ -1520,6 +1574,16 @@ app.post('/api/reservas', requireAuth, (req: AuthRequest, res) => {
     const message = err instanceof Error ? err.message : '';
     if (message === 'CANCHA_NO_DISPONIBLE') {
       res.status(404).json({ error: 'La cancha seleccionada no está disponible.' });
+      return;
+    }
+    if (message === 'EFECTIVO_NO_ACEPTADO') {
+      res.status(400).json({ error: 'El dueño de esta cancha solo acepta pagos digitales configurados.' });
+      return;
+    }
+    if (message === 'METODO_NO_HABILITADO') {
+      res.status(400).json({
+        error: 'El dueño aún no ha configurado ese medio de pago (número o QR) para esta cancha.',
+      });
       return;
     }
     if (message === 'HORARIO_NO_DISPONIBLE') {
@@ -1633,18 +1697,41 @@ app.post('/api/canchas', requireAuth, requireRoles('dueno', 'admin'), (req: Auth
     return;
   }
 
-  const { nombre, ciudad, distrito, direccion, tipoFutbol, precioHora, descripcion, servicios, imagenUrl } =
-    req.body as {
-      nombre?: string;
-      ciudad?: string;
-      distrito?: string;
-      direccion?: string;
-      tipoFutbol?: TipoFutbol;
-      precioHora?: number;
-      descripcion?: string;
-      servicios?: string;
-      imagenUrl?: string;
-    };
+  const {
+    nombre,
+    ciudad,
+    distrito,
+    direccion,
+    tipoFutbol,
+    precioHora,
+    descripcion,
+    servicios,
+    imagenUrl,
+    pagoTitular,
+    pagoYape,
+    pagoPlin,
+    pagoCuenta,
+    pagoQrUrl,
+    pagoAceptaEfectivo,
+    pagoInstrucciones,
+  } = req.body as {
+    nombre?: string;
+    ciudad?: string;
+    distrito?: string;
+    direccion?: string;
+    tipoFutbol?: TipoFutbol;
+    precioHora?: number;
+    descripcion?: string;
+    servicios?: string;
+    imagenUrl?: string;
+    pagoTitular?: string;
+    pagoYape?: string;
+    pagoPlin?: string;
+    pagoCuenta?: string;
+    pagoQrUrl?: string;
+    pagoAceptaEfectivo?: boolean;
+    pagoInstrucciones?: string;
+  };
 
   if (!nombre || nombre.trim().length < 3) {
     res.status(400).json({ error: 'El nombre de la cancha debe tener al menos 3 caracteres.' });
@@ -1659,6 +1746,28 @@ app.post('/api/canchas', requireAuth, requireRoles('dueno', 'admin'), (req: Auth
     res.status(400).json({ error: 'Ingresa un precio por hora válido mayor a cero.' });
     return;
   }
+  const cleanPagoTitular = typeof pagoTitular === 'string' ? pagoTitular.trim().slice(0, 120) : '';
+  const cleanPagoYape = typeof pagoYape === 'string' ? pagoYape.trim().slice(0, 30) : '';
+  const cleanPagoPlin = typeof pagoPlin === 'string' ? pagoPlin.trim().slice(0, 30) : '';
+  const cleanPagoCuenta = typeof pagoCuenta === 'string' ? pagoCuenta.trim().slice(0, 180) : '';
+  const rawQr = typeof pagoQrUrl === 'string' ? pagoQrUrl.trim() : '';
+  if (rawQr && !esQrImagenValida(rawQr)) {
+    res.status(400).json({
+      error: 'La imagen QR debe ser JPG, PNG o WebP y pesar como máximo 350 KB.',
+    });
+    return;
+  }
+  const aceptaEfectivo = pagoAceptaEfectivo !== false;
+  const cleanInstrucciones =
+    typeof pagoInstrucciones === 'string' ? pagoInstrucciones.trim().slice(0, 300) : '';
+
+  if (!cleanPagoYape && !cleanPagoPlin && !cleanPagoCuenta && !rawQr && !aceptaEfectivo) {
+    res.status(400).json({
+      error: 'Configura al menos un método de pago (Yape, Plin, QR, cuenta bancaria o efectivo).',
+    });
+    return;
+  }
+
   const tipoValido: TipoFutbol = TIPOS_FUTBOL_VALIDOS.includes(tipoFutbol as TipoFutbol)
     ? (tipoFutbol as TipoFutbol)
     : 'Fútbol 7';
@@ -1671,8 +1780,11 @@ app.post('/api/canchas', requireAuth, requireRoles('dueno', 'admin'), (req: Auth
   const nuevaCanchaId = db.transaction(() => {
     const info = db
       .prepare(
-        `INSERT INTO canchas (dueno_id, nombre, ciudad, distrito, direccion, tipo_futbol, precio_hora, descripcion, servicios, imagen_url, estado)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO canchas (
+           dueno_id, nombre, ciudad, distrito, direccion, tipo_futbol, precio_hora,
+           descripcion, servicios, imagen_url, estado,
+           pago_titular, pago_yape, pago_plin, pago_cuenta, pago_qr_url, pago_acepta_efectivo, pago_instrucciones
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         req.usuario!.id,
@@ -1686,6 +1798,13 @@ app.post('/api/canchas', requireAuth, requireRoles('dueno', 'admin'), (req: Auth
         (servicios || 'Iluminación LED, Vestuarios, Balón incluido').trim(),
         imagenFinal,
         estadoInicial,
+        cleanPagoTitular,
+        cleanPagoYape,
+        cleanPagoPlin,
+        cleanPagoCuenta,
+        rawQr,
+        aceptaEfectivo ? 1 : 0,
+        cleanInstrucciones,
       );
 
     const canchaId = Number(info.lastInsertRowid);
@@ -1735,11 +1854,30 @@ app.patch('/api/canchas/:id', requireAuth, requireRoles('dueno', 'admin'), (req:
     return;
   }
 
-  const { precioHora, descripcion, servicios, estado } = req.body as {
+  const {
+    precioHora,
+    descripcion,
+    servicios,
+    estado,
+    pagoTitular,
+    pagoYape,
+    pagoPlin,
+    pagoCuenta,
+    pagoQrUrl,
+    pagoAceptaEfectivo,
+    pagoInstrucciones,
+  } = req.body as {
     precioHora?: number;
     descripcion?: string;
     servicios?: string;
     estado?: EstadoCancha;
+    pagoTitular?: string;
+    pagoYape?: string;
+    pagoPlin?: string;
+    pagoCuenta?: string;
+    pagoQrUrl?: string;
+    pagoAceptaEfectivo?: boolean;
+    pagoInstrucciones?: string;
   };
 
   const nuevoPrecio = precioHora !== undefined ? Number(precioHora) : existing.precio_hora;
@@ -1758,13 +1896,59 @@ app.patch('/api/canchas/:id', requireAuth, requireRoles('dueno', 'admin'), (req:
     return;
   }
 
+  const nuevoTitular =
+    pagoTitular !== undefined ? String(pagoTitular).trim().slice(0, 120) : existing.pago_titular || '';
+  const nuevoYape =
+    pagoYape !== undefined ? String(pagoYape).trim().slice(0, 30) : existing.pago_yape || '';
+  const nuevoPlin =
+    pagoPlin !== undefined ? String(pagoPlin).trim().slice(0, 30) : existing.pago_plin || '';
+  const nuevaCuenta =
+    pagoCuenta !== undefined ? String(pagoCuenta).trim().slice(0, 180) : existing.pago_cuenta || '';
+  let nuevoQr = existing.pago_qr_url || '';
+  if (pagoQrUrl !== undefined) {
+    const rawQr = String(pagoQrUrl).trim();
+    if (rawQr && !esQrImagenValida(rawQr)) {
+      res.status(400).json({
+        error: 'La imagen QR debe ser JPG, PNG o WebP y pesar como máximo 350 KB.',
+      });
+      return;
+    }
+    nuevoQr = rawQr;
+  }
+  const nuevoAceptaEfectivo =
+    pagoAceptaEfectivo !== undefined
+      ? Boolean(pagoAceptaEfectivo)
+      : existing.pago_acepta_efectivo !== 0;
+  const nuevasInstrucciones =
+    pagoInstrucciones !== undefined
+      ? String(pagoInstrucciones).trim().slice(0, 300)
+      : existing.pago_instrucciones || '';
+
+  if (!nuevoYape && !nuevoPlin && !nuevaCuenta && !nuevoQr && !nuevoAceptaEfectivo) {
+    res.status(400).json({
+      error: 'Mantén al menos un método de pago habilitado (Yape, Plin, QR, cuenta o efectivo).',
+    });
+    return;
+  }
+
   db.prepare(
-    'UPDATE canchas SET precio_hora = ?, descripcion = ?, servicios = ?, estado = ? WHERE id = ?',
+    `UPDATE canchas
+     SET precio_hora = ?, descripcion = ?, servicios = ?, estado = ?,
+         pago_titular = ?, pago_yape = ?, pago_plin = ?, pago_cuenta = ?,
+         pago_qr_url = ?, pago_acepta_efectivo = ?, pago_instrucciones = ?
+     WHERE id = ?`,
   ).run(
     nuevoPrecio,
     descripcion !== undefined ? descripcion.trim() : existing.descripcion,
     servicios !== undefined ? servicios.trim() : existing.servicios,
     nuevoEstado,
+    nuevoTitular,
+    nuevoYape,
+    nuevoPlin,
+    nuevaCuenta,
+    nuevoQr,
+    nuevoAceptaEfectivo ? 1 : 0,
+    nuevasInstrucciones,
     canchaId,
   );
 

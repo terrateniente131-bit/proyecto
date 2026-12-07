@@ -48,6 +48,13 @@ export function inicializarBaseDeDatos(): void {
       servicios TEXT NOT NULL DEFAULT '',
       imagen_url TEXT NOT NULL DEFAULT '',
       estado TEXT NOT NULL DEFAULT 'activa' CHECK (estado IN ('activa', 'pendiente', 'inactiva')),
+      pago_titular TEXT NOT NULL DEFAULT '',
+      pago_yape TEXT NOT NULL DEFAULT '',
+      pago_plin TEXT NOT NULL DEFAULT '',
+      pago_cuenta TEXT NOT NULL DEFAULT '',
+      pago_qr_url TEXT NOT NULL DEFAULT '',
+      pago_acepta_efectivo INTEGER NOT NULL DEFAULT 1,
+      pago_instrucciones TEXT NOT NULL DEFAULT '',
       fecha_creacion TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (dueno_id) REFERENCES usuarios(id)
     );
@@ -117,5 +124,22 @@ export function inicializarBaseDeDatos(): void {
   const cols = db.prepare("PRAGMA table_info('usuarios')").all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === 'verificado')) {
     db.exec('ALTER TABLE usuarios ADD COLUMN verificado INTEGER NOT NULL DEFAULT 0');
+  }
+
+  const canchaCols = db.prepare("PRAGMA table_info('canchas')").all() as Array<{ name: string }>;
+  const canchaColNames = new Set(canchaCols.map((c) => c.name));
+  const nuevasColumnasCancha: Array<[string, string]> = [
+    ['pago_titular', "TEXT NOT NULL DEFAULT ''"],
+    ['pago_yape', "TEXT NOT NULL DEFAULT ''"],
+    ['pago_plin', "TEXT NOT NULL DEFAULT ''"],
+    ['pago_cuenta', "TEXT NOT NULL DEFAULT ''"],
+    ['pago_qr_url', "TEXT NOT NULL DEFAULT ''"],
+    ['pago_acepta_efectivo', 'INTEGER NOT NULL DEFAULT 1'],
+    ['pago_instrucciones', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [col, def] of nuevasColumnasCancha) {
+    if (!canchaColNames.has(col)) {
+      db.exec(`ALTER TABLE canchas ADD COLUMN ${col} ${def}`);
+    }
   }
 }

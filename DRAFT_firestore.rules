@@ -63,6 +63,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'duenoUid', 'duenoNombre', 'duenoVerificado', 'nombre', 'ciudad', 'distrito', 'direccion',
           'tipoFutbol', 'precioHora', 'descripcion', 'servicios', 'imagenUrl', 'estado',
+          'pagoTitular', 'pagoYape', 'pagoPlin', 'pagoCuenta', 'pagoQrUrl', 'pagoAceptaEfectivo', 'pagoInstrucciones',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.duenoUid)
@@ -78,6 +79,13 @@ service cloud.firestore {
         && data.servicios is string && data.servicios.size() <= 300
         && data.imagenUrl is string && data.imagenUrl.size() >= 1 && data.imagenUrl.size() <= 350000
         && data.estado in ['activa', 'pendiente', 'inactiva']
+        && (!('pagoTitular' in data) || (data.pagoTitular is string && data.pagoTitular.size() <= 120))
+        && (!('pagoYape' in data) || (data.pagoYape is string && data.pagoYape.size() <= 30))
+        && (!('pagoPlin' in data) || (data.pagoPlin is string && data.pagoPlin.size() <= 30))
+        && (!('pagoCuenta' in data) || (data.pagoCuenta is string && data.pagoCuenta.size() <= 180))
+        && (!('pagoQrUrl' in data) || (data.pagoQrUrl is string && data.pagoQrUrl.size() <= 250000))
+        && (!('pagoAceptaEfectivo' in data) || data.pagoAceptaEfectivo is bool)
+        && (!('pagoInstrucciones' in data) || (data.pagoInstrucciones is string && data.pagoInstrucciones.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -236,7 +244,9 @@ service cloud.firestore {
             && (incoming().estado != 'activa' || userIsVerifiedDuenoOrAdmin())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'nombre', 'ciudad', 'distrito', 'direccion', 'tipoFutbol',
-              'precioHora', 'descripcion', 'servicios', 'imagenUrl', 'estado', 'updatedAt'
+              'precioHora', 'descripcion', 'servicios', 'imagenUrl', 'estado',
+              'pagoTitular', 'pagoYape', 'pagoPlin', 'pagoCuenta', 'pagoQrUrl', 'pagoAceptaEfectivo', 'pagoInstrucciones',
+              'updatedAt'
             ])
           )
         );

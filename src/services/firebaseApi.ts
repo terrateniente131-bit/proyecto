@@ -110,6 +110,13 @@ function docACancha(docId: string, data: DocumentData, horarios: Horario[] = [])
     servicios: String(data.servicios || ''),
     imagenUrl: String(data.imagenUrl || ''),
     estado: (data.estado as EstadoCancha) || 'activa',
+    pagoTitular: typeof data.pagoTitular === 'string' ? data.pagoTitular : '',
+    pagoYape: typeof data.pagoYape === 'string' ? data.pagoYape : '',
+    pagoPlin: typeof data.pagoPlin === 'string' ? data.pagoPlin : '',
+    pagoCuenta: typeof data.pagoCuenta === 'string' ? data.pagoCuenta : '',
+    pagoQrUrl: typeof data.pagoQrUrl === 'string' ? data.pagoQrUrl : '',
+    pagoAceptaEfectivo: data.pagoAceptaEfectivo !== false,
+    pagoInstrucciones: typeof data.pagoInstrucciones === 'string' ? data.pagoInstrucciones : '',
     horarios: horarios.map((h) => h.toJSON()),
   });
 }
@@ -483,6 +490,13 @@ export async function crearReservaCloud(
   if (!HORA_REGEX.test(horario.horaInicio) || !HORA_REGEX.test(horario.horaFin)) {
     throw new Error('Horario inválido.');
   }
+  if (!cancha.aceptaMetodo(metodoPago)) {
+    throw new Error(
+      metodoPago === 'Efectivo'
+        ? 'El dueño de esta cancha solo acepta pagos digitales configurados.'
+        : 'El dueño aún no ha configurado ese medio de pago (número o QR) para esta cancha.',
+    );
+  }
 
   const canchaId = String(cancha.id);
   const horarioId = String(horario.id);
@@ -733,6 +747,13 @@ export async function registrarCanchaCloud(
     descripcion: string;
     servicios: string;
     imagenUrl: string;
+    pagoTitular?: string;
+    pagoYape?: string;
+    pagoPlin?: string;
+    pagoCuenta?: string;
+    pagoQrUrl?: string;
+    pagoAceptaEfectivo?: boolean;
+    pagoInstrucciones?: string;
   },
 ): Promise<Cancha> {
   if (usuario.rol !== 'admin' && !usuario.estaVerificado()) {
@@ -749,6 +770,13 @@ export async function registrarCanchaCloud(
   const servicios = payload.servicios.trim().slice(0, 300);
   const imagenUrl = payload.imagenUrl.trim();
   const precioHora = Number(payload.precioHora);
+  const pagoTitular = (payload.pagoTitular || '').trim().slice(0, 120);
+  const pagoYape = (payload.pagoYape || '').trim().slice(0, 30);
+  const pagoPlin = (payload.pagoPlin || '').trim().slice(0, 30);
+  const pagoCuenta = (payload.pagoCuenta || '').trim().slice(0, 180);
+  const pagoQrUrl = (payload.pagoQrUrl || '').trim();
+  const pagoAceptaEfectivo = payload.pagoAceptaEfectivo !== false;
+  const pagoInstrucciones = (payload.pagoInstrucciones || '').trim().slice(0, 300);
 
   if (nombre.length < 2 || distrito.length < 2 || direccion.length < 3) {
     throw new Error('Completa el nombre, distrito y dirección de tu cancha.');
@@ -758,6 +786,14 @@ export async function registrarCanchaCloud(
   }
   if (!imagenUrl || imagenUrl.length > MAX_IMAGEN_LEN) {
     throw new Error('La imagen seleccionada excede el tamaño permitido (máximo 350 KB).');
+  }
+  if (pagoQrUrl.length > 250_000) {
+    throw new Error('La imagen QR excede el tamaño permitido (máximo 250 KB).');
+  }
+  if (!pagoYape && !pagoPlin && !pagoCuenta && !pagoQrUrl && !pagoAceptaEfectivo) {
+    throw new Error(
+      'Configura al menos un método de pago (Yape, Plin, QR, cuenta bancaria o efectivo).',
+    );
   }
 
   const duenoUid = String(usuario.id);
@@ -786,6 +822,13 @@ export async function registrarCanchaCloud(
       servicios,
       imagenUrl,
       estado: 'activa',
+      pagoTitular,
+      pagoYape,
+      pagoPlin,
+      pagoCuenta,
+      pagoQrUrl,
+      pagoAceptaEfectivo,
+      pagoInstrucciones,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -832,6 +875,13 @@ export async function registrarCanchaCloud(
       servicios,
       imagenUrl,
       estado: 'activa',
+      pagoTitular,
+      pagoYape,
+      pagoPlin,
+      pagoCuenta,
+      pagoQrUrl,
+      pagoAceptaEfectivo,
+      pagoInstrucciones,
       horarios: horariosCreados.map((h) => h.toJSON()),
     });
   } catch (err) {
@@ -841,7 +891,19 @@ export async function registrarCanchaCloud(
 
 export async function actualizarCanchaCloud(
   canchaId: string,
-  payload: { precioHora?: number; descripcion?: string; servicios?: string; estado?: EstadoCancha },
+  payload: {
+    precioHora?: number;
+    descripcion?: string;
+    servicios?: string;
+    estado?: EstadoCancha;
+    pagoTitular?: string;
+    pagoYape?: string;
+    pagoPlin?: string;
+    pagoCuenta?: string;
+    pagoQrUrl?: string;
+    pagoAceptaEfectivo?: boolean;
+    pagoInstrucciones?: string;
+  },
 ): Promise<void> {
   const path = `canchas/${canchaId}`;
   const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
@@ -859,6 +921,31 @@ export async function actualizarCanchaCloud(
   }
   if (payload.estado !== undefined) {
     updates.estado = payload.estado;
+  }
+  if (payload.pagoTitular !== undefined) {
+    updates.pagoTitular = payload.pagoTitular.trim().slice(0, 120);
+  }
+  if (payload.pagoYape !== undefined) {
+    updates.pagoYape = payload.pagoYape.trim().slice(0, 30);
+  }
+  if (payload.pagoPlin !== undefined) {
+    updates.pagoPlin = payload.pagoPlin.trim().slice(0, 30);
+  }
+  if (payload.pagoCuenta !== undefined) {
+    updates.pagoCuenta = payload.pagoCuenta.trim().slice(0, 180);
+  }
+  if (payload.pagoQrUrl !== undefined) {
+    const qr = payload.pagoQrUrl.trim();
+    if (qr.length > 250_000) {
+      throw new Error('La imagen QR excede el tamaño permitido (máximo 250 KB).');
+    }
+    updates.pagoQrUrl = qr;
+  }
+  if (payload.pagoAceptaEfectivo !== undefined) {
+    updates.pagoAceptaEfectivo = Boolean(payload.pagoAceptaEfectivo);
+  }
+  if (payload.pagoInstrucciones !== undefined) {
+    updates.pagoInstrucciones = payload.pagoInstrucciones.trim().slice(0, 300);
   }
 
   try {

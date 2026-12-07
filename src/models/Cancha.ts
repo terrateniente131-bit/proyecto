@@ -23,6 +23,13 @@ export interface CanchaProps {
   servicios: string;
   imagenUrl: string;
   estado: EstadoCancha;
+  pagoTitular?: string;
+  pagoYape?: string;
+  pagoPlin?: string;
+  pagoCuenta?: string;
+  pagoQrUrl?: string;
+  pagoAceptaEfectivo?: boolean;
+  pagoInstrucciones?: string;
   horarios?: HorarioProps[];
 }
 
@@ -41,6 +48,13 @@ export class Cancha {
   private _servicios: string;
   private _imagenUrl: string;
   private _estado: EstadoCancha;
+  private _pagoTitular: string;
+  private _pagoYape: string;
+  private _pagoPlin: string;
+  private _pagoCuenta: string;
+  private _pagoQrUrl: string;
+  private _pagoAceptaEfectivo: boolean;
+  private _pagoInstrucciones: string;
   private _horarios: Horario[];
 
   constructor(props: CanchaProps) {
@@ -61,6 +75,13 @@ export class Cancha {
     this._servicios = props.servicios.trim();
     this._imagenUrl = props.imagenUrl;
     this._estado = props.estado;
+    this._pagoTitular = (props.pagoTitular || '').trim();
+    this._pagoYape = (props.pagoYape || '').trim();
+    this._pagoPlin = (props.pagoPlin || '').trim();
+    this._pagoCuenta = (props.pagoCuenta || '').trim();
+    this._pagoQrUrl = (props.pagoQrUrl || '').trim();
+    this._pagoAceptaEfectivo = props.pagoAceptaEfectivo !== false;
+    this._pagoInstrucciones = (props.pagoInstrucciones || '').trim();
     this._horarios = (props.horarios || []).map((h) => new Horario(h));
   }
 
@@ -127,12 +148,69 @@ export class Cancha {
     return this._estado;
   }
 
+  get pagoTitular(): string {
+    return this._pagoTitular;
+  }
+
+  get pagoYape(): string {
+    return this._pagoYape;
+  }
+
+  get pagoPlin(): string {
+    return this._pagoPlin;
+  }
+
+  get pagoCuenta(): string {
+    return this._pagoCuenta;
+  }
+
+  get pagoQrUrl(): string {
+    return this._pagoQrUrl;
+  }
+
+  get pagoAceptaEfectivo(): boolean {
+    return this._pagoAceptaEfectivo;
+  }
+
+  get pagoInstrucciones(): string {
+    return this._pagoInstrucciones;
+  }
+
   get horarios(): Horario[] {
     return [...this._horarios];
   }
 
   public estaActiva(): boolean {
     return this._estado === 'activa';
+  }
+
+  public tieneMetodosDigitales(): boolean {
+    return Boolean(this._pagoYape || this._pagoPlin || this._pagoCuenta || this._pagoQrUrl);
+  }
+
+  public aceptaMetodo(metodo: 'Yape' | 'Plin' | 'Tarjeta' | 'Efectivo'): boolean {
+    switch (metodo) {
+      case 'Yape':
+        return Boolean(this._pagoYape || this._pagoQrUrl);
+      case 'Plin':
+        return Boolean(this._pagoPlin || this._pagoQrUrl);
+      case 'Tarjeta':
+        return Boolean(this._pagoCuenta);
+      case 'Efectivo':
+        return this._pagoAceptaEfectivo;
+      default:
+        return false;
+    }
+  }
+
+  public resumenMetodosPago(): string[] {
+    const lista: string[] = [];
+    if (this._pagoYape) lista.push('Yape');
+    if (this._pagoPlin) lista.push('Plin');
+    if (this._pagoQrUrl) lista.push('QR');
+    if (this._pagoCuenta) lista.push('Transferencia / Tarjeta');
+    if (this._pagoAceptaEfectivo) lista.push('Efectivo en cancha');
+    return lista;
   }
 
   public agregarHorario(horario: Horario): void {
@@ -170,6 +248,13 @@ export class Cancha {
       servicios: this._servicios,
       imagenUrl: this._imagenUrl,
       estado: this._estado,
+      pagoTitular: this._pagoTitular,
+      pagoYape: this._pagoYape,
+      pagoPlin: this._pagoPlin,
+      pagoCuenta: this._pagoCuenta,
+      pagoQrUrl: this._pagoQrUrl,
+      pagoAceptaEfectivo: this._pagoAceptaEfectivo,
+      pagoInstrucciones: this._pagoInstrucciones,
       horarios: this._horarios.map((h) => h.toJSON()),
     };
   }
